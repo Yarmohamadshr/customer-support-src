@@ -23,9 +23,3 @@ customer's orders. Every step it takes is visible live and leaves a trace afterw
 Python 3.12 · Google ADK with Gemini 2.5 Flash · MCP Toolbox for Databases over Postgres ·
 two A2A guard services (Security Judge, Data Masker) · Mem0 memory · Arize Phoenix tracing ·
 FastAPI web app and a CLI.
-
-## Credit
-
-Built from a project brief in an Agentic AI engineering course; the original brief is kept
-unchanged in [`docs/brief/`](docs/brief/). The design, documents and code in the rest of
-this repository are my own work.
