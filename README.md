@@ -10,7 +10,7 @@ customer's orders. Every step it takes is visible live and leaves a trace afterw
 
 | # | Document | Path | Status |
 |---|---|---|---|
-| 1 | PRD: what and why | `docs/PRD.md` | to write |
+| 1 | PRD: what and why | `docs/PRD.md` | draft, in review |
 | 2 | SPEC: exact requirements | `docs/SPEC.md` | to write |
 | 3 | System design | `DESIGN.md` | to write |
 | 4 | API contract | `docs/api-contract.md` + `contract/` | to write |
