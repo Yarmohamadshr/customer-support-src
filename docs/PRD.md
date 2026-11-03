@@ -137,7 +137,7 @@ These failures were observed in the brief's reference build. Each became a rule 
 
 | Risk | What we do |
 |---|---|
-| Gemini rate limits during a full eval run | Run the sets in sequence with a short pause; retry on rate limits and log each retry. |
+| Anthropic rate limits during a full eval run | Run the sets in sequence with a short pause; retry on rate limits and log each retry. |
 | Memory extraction is slow | Wait long enough before checking; never shorten the wait to pass. |
 | Results vary between runs | Run the full eval at least twice; report both and use the lower. |
 | Traces arrive late and look incomplete | Flush at the end of each run and wait before reading. |

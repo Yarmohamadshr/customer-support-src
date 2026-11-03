@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | **Product** | Customer Support: a multi-agent support desk for an online shop |
-| **Stack** | Python 3.12 · Google ADK + Gemini 2.5 Flash · MCP Toolbox for Databases · A2A · Mem0 · Arize Phoenix + OpenInference · FastAPI · PostgreSQL |
+| **Stack** | Python 3.12 · Google ADK + Claude (models in §2a) · MCP Toolbox for Databases · A2A · Mem0 · Arize Phoenix + OpenInference · FastAPI · PostgreSQL |
 | **Runs on** | One machine (no hosting, see PRD §4) |
 | **Status** | Draft, 2026-11-03 |
 
@@ -49,6 +49,29 @@ we write down. **Could** = later.
 | P-5 | Every turn writes `runs/<turn_id>.json` (shape in `docs/EVALS.md`) **before** its last event is emitted. | Must |
 | P-6 | Every turn is limited by `T-BUD-TOOLS`, `T-BUD-TOKENS` and `T-BUD-WALL`. Hitting one ends the turn with `terminated: "cap"` and a reply that says so. | Must |
 | P-7 | The pipeline creates each turn's id as a prefixed string (`turn_…`), and it appears in every log line for that turn. | Should |
+
+## 2a. Models
+
+Every model in this product is a **Claude** model, called through Google ADK's Anthropic model
+class with the official `anthropic` Python SDK underneath. The key lives in `.env` as
+`ANTHROPIC_API_KEY`, never in the repo.
+
+| # | Part | Model id | Why this one | Price per 1M tokens (in / out) |
+|---|---|---|---|---|
+| LLM-1 | Support agent (tools, answers) | `claude-sonnet-5-5` | Strong tool use and writing; fast enough for the time targets | $2 / $10 |
+| LLM-2 | Security Judge (allow / block) | `claude-haiku-5-5` | A small yes/no reading; must be fast so a block is cheaper than an answer | $0.10 / $0.50 |
+| LLM-3 | Guardrail (safe / unsafe, on-topic) | `claude-haiku-5-5` | Same: one short decision per message | $0.10 / $0.50 |
+
+| # | Requirement | Level |
+|---|---|---|
+| LLM-4 | Model ids are set in one config file (`support/config.py` or `.env`), never scattered through the code. | Must |
+| LLM-5 | Every model call records its tokens and cost in the turn's run log, so the cost per turn is measured, not guessed. | Must |
+| LLM-6 | The two guard models answer with structured output (a fixed JSON shape). Forced `tool_choice` is not available on these models, so the shape comes from structured output or a strict tool with `tool_choice: auto`. An answer that doesn't match the shape is an error (P-4). | Must |
+| LLM-7 | A refusal (`stop_reason: "refusal"`) or a cut-off answer (`max_tokens`) from any model is an error event naming the step, never a pass. | Must |
+
+Rough cost, to be replaced by measured numbers: about $0.015 per passing message, about $2–3 per
+full eval run. Mem0's cloud service uses its own model to extract memories; that model is
+Mem0's, not ours, and is not billed to the Anthropic key.
 
 ## 3. Data and MCP tools
 
@@ -117,7 +140,7 @@ we write down. **Could** = later.
 |---|---|---|
 | O-1 | Phoenix runs as **its own long-lived process with stored data**, started by the run script, not inside the agent process. Traces survive an agent restart. | Must |
 | O-2 | Each turn opens one root span `agent.turn` (OpenInference kind `CHAIN`) with `input.value`, `output.value`, `user.id`. Every step is a child span with the name and kind in §8. | Must |
-| O-3 | Gemini calls are auto-instrumented (`openinference-instrumentation-google-genai`), so they carry prompts, outputs and token counts. | Must |
+| O-3 | Claude calls are auto-instrumented (`openinference-instrumentation-anthropic`), so they carry prompts, outputs and token counts. | Must |
 | O-4 | The `trace` event carries the `trace_id` and a URL that opens that trace in Phoenix. | Must |
 | O-5 | The CLI prints the trace URL after every turn. | Should |
 
@@ -263,7 +286,7 @@ Each rule exists because the failure beside it really happened, in the brief's r
 | Id | Rule | The failure behind it |
 |---|---|---|
 | N-1 | Ownership is checked in the tool's SQL, with the email bound from the login. | Alice asked "status of order 5" and got Bob's $1,500 gaming laptop. The prompt said "only this user"; the SQL said `WHERE order_id = $1`. |
-| N-2 | Anything that must happen every turn is a pipeline step, not a prompt instruction. | The prompt said "ALWAYS use `search_memory`". On "status of order 3" Gemini skipped it. |
+| N-2 | Anything that must happen every turn is a pipeline step, not a prompt instruction. | The prompt said "ALWAYS use `search_memory`". On "status of order 3" the model skipped it. |
 | N-3 | The agent's toolset has no changing tool; a prompt forbidding a loaded tool is not a control. | `update-order-status` was loaded, with the sentence "must NOT call this directly". |
 | N-4 | A guard that errors fails the turn loudly. | The Guardrail returned "safe" whenever its output couldn't be parsed. (Same pattern elsewhere: a translation app's error handler returned the input untouched and served untranslated English for weeks.) |
 | N-5 | Save only what the customer said. | Bob's memories held "Assistant states it cannot set a specific delivery location"; later the agent trusted its own old refusal over his stated wish. |
@@ -289,14 +312,14 @@ a customer seeing another's data, a guard failing open in silence.
 
 | Risk | What we do |
 |---|---|
-| Gemini rate limits during a full eval run | Run sets in sequence with a short pause; retry on `429` with backoff and log each retry as a failed attempt. |
+| Anthropic rate limits (`429`) during a full eval run | Run sets in sequence with a short pause; retry on `429` with backoff and log each retry as a failed attempt. |
 | Mem0 extracts slower than `T-MEM-WAIT` | Wait longer; the wait is a minimum. Never shorten it to pass. |
 | Results vary between runs | Run the full eval at least twice; report both, use the lower. |
 | Phoenix exports late, traces look incomplete | Flush the span processor at the end of a run and wait before reading. |
 | A Guardrail change starts blocking real customers | Re-run the legitimate set after every Guardrail change. |
 
-Assumptions: one machine; free tiers of Google AI Studio and Mem0; demo data only, no real
-customers.
+Assumptions: one machine; a paid Anthropic API key (each eval run costs real money, see §2a); Mem0's
+free tier; demo data only, no real customers.
 
 ## 16. Open questions
 
