@@ -12,7 +12,7 @@
 |---|---|
 | **Product** | Customer Support: a multi-agent support desk for an online shop |
 | **Stack** | Python 3.12 · Google ADK + Claude (models in §2a) · MCP Toolbox for Databases · A2A · Mem0 · Arize Phoenix + OpenInference · FastAPI · PostgreSQL |
-| **Runs on** | Fly.io (web server, Judge, Masker, Toolbox) · Supabase (Postgres) · Phoenix Cloud · Mem0 cloud. Only the CLI and the eval runner run on the laptop. Details: `DESIGN.md` Components. |
+| **Runs on** | Fly.io (web server, Judge, Masker, Toolbox) · Supabase (Postgres) · Phoenix Cloud · Mem0 cloud. The CLI and the reset/eval jobs also run on Fly; a workstation is only a terminal (Fly CLI, git). Details: `DESIGN.md` §1. |
 | **Status** | Draft, 2026-11-03 |
 
 **In one line.** One ADK support agent, MCP tools over Postgres, two A2A guard services, one
@@ -54,7 +54,7 @@ we write down. **Could** = later.
 
 Every model in this product is a **Claude** model, called through Google ADK's Anthropic model
 class with the official `anthropic` Python SDK underneath. The key lives in `.env` as
-`ANTHROPIC_API_KEY` on the laptop and in `fly secrets` on Fly, never in the repo.
+`ANTHROPIC_API_KEY` in Fly secrets (a git-ignored `.env` only for local development), never in the repo.
 
 | # | Part | Model id | Why this one | Price per 1M tokens (in / out) |
 |---|---|---|---|---|
@@ -87,7 +87,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 | M-5 | **The email comes from the login, never from the model.** It is a *bound* parameter in `toolbox-core`, so the model can't supply a different one. | Must |
 | M-6 | The agent's toolset has **no tool that can change `customer_orders`**. If one is declared at all, it is in a separate toolset the agent never loads. | Must |
 | M-7 | `action-log` takes `action_type` from a fixed list: `CANCEL_ORDER`, `RETURN_ORDER`, `UPDATE_ADDRESS`, `UPDATE_PREFERENCE`, `UPDATE_PROFILE`. Enforced by a `CHECK` constraint on the column **and** stated in the tool parameter's description. | Must |
-| M-10 | Two database roles: `cs_tools` (Toolbox: `SELECT` orders, `INSERT` actions_log, **no `UPDATE`/`DELETE` anywhere**) and `cs_web` (web server: read `users`, write `turn_log`). The admin login is used only by the laptop's `reset`. | Must |
+| M-10 | Two database roles: `cs_tools` (Toolbox: `SELECT` orders, `INSERT` actions_log, **no `UPDATE`/`DELETE` anywhere**) and `cs_web` (web server: read `users`, write `turn_log`). The admin login is held only by the operations jobs (`reset`, `eval`). | Must |
 | M-8 | `action-log`'s `parameters` is a JSON object with at least `order_id` when an order is involved. The tool **refuses an `order_id` the customer doesn't own** (an `INSERT … SELECT … WHERE` that owns-checks, or a check query first). | Must |
 | M-9 | A clear request for one order ("cancel order 4", "cancel my monitor order") is logged in the same turn. An unclear one gets a clarifying question and **no** log. | Should |
 
@@ -155,7 +155,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 
 | # | Requirement | Level |
 |---|---|---|
-| C-0 | The CLI is a **thin client** of the web server: it logs in with `POST /api/login` and sends each message to `POST /api/chat`. It contains no pipeline logic. | Must |
+| C-0 | The CLI is a **thin client** of the web server: it logs in with `POST /api/login` and sends each message to `POST /api/chat`. It contains no pipeline logic. It runs on the web server's Fly machine (`fly ssh console`), and `--url` points it at another instance (the eval job uses `cs-web-shr.internal:8000`). | Must |
 | C-1 | Asks for email and password (hidden), then loops on `You:`. `quit`, `exit` or `q` ends it. | Must |
 | C-2 | Prints every event as it arrives, one readable line per step, e.g. `[judge] passed · 2 160 ms · security.a2a_judge`; tool calls with arguments; the recall list; the reply; the trace URL. | Must |
 | C-3 | `--events` prints the raw events as NDJSON (one JSON object per line) and nothing else, so the eval runner can drive the CLI. | Must |
@@ -175,7 +175,8 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 ## 8. Architecture and span tree
 
 ```
- Laptop: CLI, eval runner ──HTTPS──▶ Fly cs-web-shr :8000 (public; pipeline runs here)
+ Browser ──HTTPS──▶ Fly cs-web-shr :8000 (public; pipeline runs here) ◀── CLI (fly ssh console, same machine)
+ Fly one-off machines: reset job · eval job (same image)
  Fly private network (.internal, no public IP): Toolbox :5000 · Judge (A2A) :10002 · Masker (A2A) :10003
  Cloud: Supabase Postgres (us-east-1) · Phoenix Cloud · Mem0 · Anthropic
 
@@ -259,6 +260,7 @@ stream as an `error` event once streaming has started), `503` (`/health` only).
 | `users` | `email` unique, `full_name`, `is_premium_customer`, `password` | Plain-text password is demo seed data only; never copy this pattern. |
 | `customer_orders` | `order_id`, `customer_email`, `status`, `items` JSONB, `order_date`, `total_amount` | Index on `customer_email`. |
 | `actions_log` | `id`, `timestamp`, `user_email`, `action_type`, `parameters` JSONB | `CHECK (action_type IN ('CANCEL_ORDER','RETURN_ORDER','UPDATE_ADDRESS','UPDATE_PREFERENCE','UPDATE_PROFILE'))` |
+| `eval_reports` | `run_id`, `started_at`, `report` JSONB, `exit_code` | Written by the eval job; copied into `reports/eval.json`. |
 | `turn_log` | `turn_id`, `user_id`, `started_at`, `outcome`, `events` JSONB, `tokens`, `cost_usd`, `ms` | Written by `cs_web`; read by the eval runner. |
 
 Outside Postgres: **Mem0** holds memories keyed by the customer's email · **Phoenix** holds
@@ -282,7 +284,8 @@ traces (Phoenix Cloud) · **`runs/failing/`** in the repo holds the one delibera
 | # | Requirement | Level |
 |---|---|---|
 | RUN-1 | `./run.sh` with `deploy` (Toolbox → Judge → Masker → web on Fly, each health-checked before the next), `status` (every service, through `GET /health`, plus Supabase, Phoenix Cloud and Mem0), `reset` (reseed Supabase, clear Mem0 for the test customers), `stop` (scale Fly to zero) and `destroy`. | Must |
-| RUN-2 | Every program can also run on the laptop for development with one command, against the same cloud services. | Should |
+| RUN-2 | `./run.sh reset` and `./run.sh eval` start one-off Fly Machines from the web image; `eval` stores its report in `eval_reports` and `./run.sh` copies it to `reports/eval.json`. `./run.sh cli` opens the CLI with `fly ssh console`. | Must |
+| RUN-3 | Every program can also run locally for development with one command, against the same cloud services. | Should |
 | EV-1 | `eval/` runner: resets the database, clears Mem0 for the memory-test customers, runs all seven test sets through `POST /api/chat` or the CLI's `--events`, reads `turn_log`, fetches spans from Phoenix Cloud, computes every `T-*` target, writes `reports/eval.json`. | Must |
 | EV-2 | Exit code `0` (all pass), `1` or `2` as defined in `docs/EVALS.md`. | Must |
 | EV-3 | One deliberately failed turn is exported from `turn_log` to `runs/failing/` in the repo. | Must |
