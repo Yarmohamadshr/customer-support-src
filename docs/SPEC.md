@@ -280,7 +280,7 @@ traces · **`runs/`** holds one JSON file per turn.
 
 ## 13. Hard rules, and the failures behind them
 
-Each rule exists because the failure beside it really happened, in the brief's reference build
+Each rule exists because the failure beside it really happened, in an earlier reference build of this product
 (25 September 2026), unless marked.
 
 | Id | Rule | The failure behind it |

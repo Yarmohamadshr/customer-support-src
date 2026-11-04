@@ -21,7 +21,7 @@ The danger is rarely the model being rude. It's the system around the model:
 - a memory that stores the agent's **own mistakes** and trusts them later;
 - a privacy filter that **changes answers it shouldn't touch**.
 
-Each of these happened in a real earlier version of this product (the brief's reference build,
+Each of these happened in a real earlier version of this product (an earlier reference build,
 section 9). This product is designed so that each one is a decision made on purpose, and is
 measured.
 
@@ -117,7 +117,7 @@ Targets are fixed before building. The full list, with how each is measured, is 
 
 ## 9. Lessons this product is designed against
 
-These failures were observed in the brief's reference build. Each became a rule in `docs/SPEC.md`.
+These failures were observed in an earlier reference build of this product. Each became a rule in `docs/SPEC.md`.
 
 | Failure seen | Rule it created |
 |---|---|
