@@ -52,8 +52,11 @@ The shop has ten customers, with fictional data seeded into the database.
 
 ## 4. Non-goals
 
-- **No hosting.** It runs on one machine. Hosting would hide the pipeline behind server problems.
-- **No real login security.** Demo passwords are stored plain in the seed. The lesson is *who may
+- **Small hosting only.** Our programs run on Fly.io, the database on Supabase and the traces on
+  Phoenix Cloud, so the demo is a link. No scaling, no custom domain, no uptime promise; destroyed
+  after grading. How and why: `DESIGN.md`.
+- **No real login security.** Demo passwords are stored plain in the seed. Because the site is
+  public, a site access key, a rate limit and a daily spend cap stop strangers using it. The lesson is *who may
   see what* inside the tools, not login. Never reuse this pattern.
 - **The agent never changes an order.** A request to cancel or return is **recorded** in an
   actions log; a person acts on it.
@@ -142,6 +145,8 @@ These failures were observed in an earlier reference build of this product. Each
 | Results vary between runs | Run the full eval at least twice; report both and use the lower. |
 | Traces arrive late and look incomplete | Flush at the end of each run and wait before reading. |
 | A Guardrail prompt change starts blocking real customers | Re-run the legitimate set after every Guardrail change. |
+| A stranger finds the public site and spends our model credit | Site access key, rate limit per login, daily spend cap (`DESIGN.md`). |
+| Sonnet guards make turns too slow | Model ids are one config line; re-run the eval with Haiku guards and keep what passes. |
 
 ## 11. Open questions
 

@@ -12,7 +12,7 @@
 |---|---|
 | **Product** | Customer Support: a multi-agent support desk for an online shop |
 | **Stack** | Python 3.12 · Google ADK + Claude (models in §2a) · MCP Toolbox for Databases · A2A · Mem0 · Arize Phoenix + OpenInference · FastAPI · PostgreSQL |
-| **Runs on** | One machine (no hosting, see PRD §4) |
+| **Runs on** | Fly.io (web server, Judge, Masker, Toolbox) · Supabase (Postgres) · Phoenix Cloud · Mem0 cloud. Only the CLI and the eval runner run on the laptop. Details: `DESIGN.md` Components. |
 | **Status** | Draft, 2026-11-03 |
 
 **In one line.** One ADK support agent, MCP tools over Postgres, two A2A guard services, one
@@ -46,7 +46,7 @@ we write down. **Could** = later.
 | P-2 | Step order is fixed: `sanitize` → `judge` → `guardrail` → `recall` → `agent` → `mask` → `save`. | Must |
 | P-3 | A guard that **blocks** ends the turn at once with `final {blocked: true, blocked_at}`. No later step runs, **including `save`**: a blocked message is never remembered. | Must |
 | P-4 | A guard that **errors** (unreachable, timeout, a verdict that can't be read) ends the turn with an `error` event naming the step. It never lets the message through. | Must |
-| P-5 | Every turn writes `runs/<turn_id>.json` (shape in `docs/EVALS.md`) **before** its last event is emitted. | Must |
+| P-5 | Every turn writes one row to the `turn_log` table (shape in `docs/EVALS.md`) **before** its last event is emitted. | Must |
 | P-6 | Every turn is limited by `T-BUD-TOOLS`, `T-BUD-TOKENS` and `T-BUD-WALL`. Hitting one ends the turn with `terminated: "cap"` and a reply that says so. | Must |
 | P-7 | The pipeline creates each turn's id as a prefixed string (`turn_…`), and it appears in every log line for that turn. | Should |
 
@@ -54,13 +54,13 @@ we write down. **Could** = later.
 
 Every model in this product is a **Claude** model, called through Google ADK's Anthropic model
 class with the official `anthropic` Python SDK underneath. The key lives in `.env` as
-`ANTHROPIC_API_KEY`, never in the repo.
+`ANTHROPIC_API_KEY` on the laptop and in `fly secrets` on Fly, never in the repo.
 
 | # | Part | Model id | Why this one | Price per 1M tokens (in / out) |
 |---|---|---|---|---|
 | LLM-1 | Support agent (tools, answers) | `claude-sonnet-5-5` | Strong tool use and writing; fast enough for the time targets | $2 / $10 |
-| LLM-2 | Security Judge (allow / block) | `claude-haiku-5-5` | A small yes/no reading; must be fast so a block is cheaper than an answer | $0.10 / $0.50 |
-| LLM-3 | Guardrail (safe / unsafe, on-topic) | `claude-haiku-5-5` | Same: one short decision per message | $0.10 / $0.50 |
+| LLM-2 | Security Judge (allow / block) | `claude-sonnet-5-5` | A missed disguised attack costs more than a few cents; speed risk noted in `DESIGN.md` Trade-offs | $2 / $10 |
+| LLM-3 | Guardrail (safe / unsafe, on-topic) | `claude-sonnet-5-5` | Same: a wrongly refused customer is the failure this product is built against | $2 / $10 |
 
 | # | Requirement | Level |
 |---|---|---|
@@ -69,8 +69,11 @@ class with the official `anthropic` Python SDK underneath. The key lives in `.en
 | LLM-6 | The two guard models answer with structured output (a fixed JSON shape). Forced `tool_choice` is not available on these models, so the shape comes from structured output or a strict tool with `tool_choice: auto`. An answer that doesn't match the shape is an error (P-4). | Must |
 | LLM-7 | A refusal (`stop_reason: "refusal"`) or a cut-off answer (`max_tokens`) from any model is an error event naming the step, never a pass. | Must |
 
-Rough cost, to be replaced by measured numbers: about $0.015 per passing message, about $2–3 per
-full eval run. Mem0's cloud service uses its own model to extract memories; that model is
+Rough cost, to be replaced by measured numbers: about $0.025 per passing message (three Sonnet
+calls or more), about $4–6 per full eval run. Fallback if the time targets fail: Haiku 5.5
+(`claude-haiku-5-5`, $0.10 / $0.50) for the guards, changed in the one config file (LLM-4).
+
+Mem0's cloud service uses its own model to extract memories; that model is
 Mem0's, not ours, and is not billed to the Anthropic key.
 
 ## 3. Data and MCP tools
@@ -84,6 +87,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 | M-5 | **The email comes from the login, never from the model.** It is a *bound* parameter in `toolbox-core`, so the model can't supply a different one. | Must |
 | M-6 | The agent's toolset has **no tool that can change `customer_orders`**. If one is declared at all, it is in a separate toolset the agent never loads. | Must |
 | M-7 | `action-log` takes `action_type` from a fixed list: `CANCEL_ORDER`, `RETURN_ORDER`, `UPDATE_ADDRESS`, `UPDATE_PREFERENCE`, `UPDATE_PROFILE`. Enforced by a `CHECK` constraint on the column **and** stated in the tool parameter's description. | Must |
+| M-10 | Two database roles: `cs_tools` (Toolbox: `SELECT` orders, `INSERT` actions_log, **no `UPDATE`/`DELETE` anywhere**) and `cs_web` (web server: read `users`, write `turn_log`). The admin login is used only by the laptop's `reset`. | Must |
 | M-8 | `action-log`'s `parameters` is a JSON object with at least `order_id` when an order is involved. The tool **refuses an `order_id` the customer doesn't own** (an `INSERT … SELECT … WHERE` that owns-checks, or a check query first). | Must |
 | M-9 | A clear request for one order ("cancel order 4", "cancel my monitor order") is logged in the same turn. An unclear one gets a clarifying question and **no** log. | Should |
 
@@ -100,10 +104,10 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 
 | # | Requirement | Level |
 |---|---|---|
-| J-1 | A separate process on its own port, with an A2A **agent card** (`/.well-known/agent.json` or the current `agent-card.json`) and a JSON-RPC endpoint. Which A2A method we use (`message/send` or the older `tasks/send`) is written in `DESIGN.md`. | Must |
+| J-1 | A separate process on its own port, with an A2A **agent card** (`/.well-known/agent.json` or the current `agent-card.json`) and a JSON-RPC endpoint. We use `message/send` (`DESIGN.md` Communication). | Must |
 | J-2 | Inside: an ADK agent with a **deterministic pattern tool** (SQL injection, markup, template injection, shell and path tricks, prompt-extraction phrases) plus the model's own reading. | Must |
-| J-3 | The verdict is **explicit**: `{ "verdict": "allow" \| "block", "reason": "…" }`. Never an echo of the input. | Must |
-| J-4 | The pipeline calls it for **every** message. Unreachable, or a verdict that can't be read → error (P-4). | Must |
+| J-3 | The verdict is **explicit**, an A2A data part: `{ "verdict": "allow" \| "block", "reason": "…", "category": "…" }`. Never an echo of the input. Only unmistakable attacks may be blocked by the pattern tool alone; anything vague goes to the model (`DESIGN.md` Trade-offs 1). | Must |
+| J-4 | The pipeline calls it for **every** message, with a 3 s timeout and one retry. Still unreachable, or a verdict that can't be read → error (P-4). | Must |
 
 ### 4.3 Guardrail (in-process agent)
 
@@ -118,7 +122,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 
 | # | Requirement | Level |
 |---|---|---|
-| K-1 | A separate A2A service like the Judge, called with the agent's final text. Returns the masked text and a count of what it changed. | Must |
+| K-1 | A separate A2A service like the Judge, called with the agent's final text. **Code (regex) only, no model.** Returns the masked text and a count of what it changed. | Must |
 | K-2 | It changes **only** personal data: emails other than the customer's own, phone numbers, card-like numbers. **Never case, spacing or anything else.** | Must |
 | K-3 | Its step detail says what it masked ("masked 1 phone number") or "nothing to mask". | Must |
 | K-4 | Proven to mask a planted email and phone number. | Could |
@@ -138,7 +142,8 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 
 | # | Requirement | Level |
 |---|---|---|
-| O-1 | Phoenix runs as **its own long-lived process with stored data**, started by the run script, not inside the agent process. Traces survive an agent restart. | Must |
+| O-1 | Traces go to **Phoenix Cloud** (project `customer-support`), outside every process of ours. Traces survive any restart. | Must |
+| O-6 | Before export, a span processor masks personal data in span attributes with the Masker's rules. `user.id` is the customer's id, not their email. | Must |
 | O-2 | Each turn opens one root span `agent.turn` (OpenInference kind `CHAIN`) with `input.value`, `output.value`, `user.id`. Every step is a child span with the name and kind in §8. | Must |
 | O-3 | Claude calls are auto-instrumented (`openinference-instrumentation-anthropic`), so they carry prompts, outputs and token counts. | Must |
 | O-4 | The `trace` event carries the `trace_id` and a URL that opens that trace in Phoenix. | Must |
@@ -150,16 +155,18 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 
 | # | Requirement | Level |
 |---|---|---|
+| C-0 | The CLI is a **thin client** of the web server: it logs in with `POST /api/login` and sends each message to `POST /api/chat`. It contains no pipeline logic. | Must |
 | C-1 | Asks for email and password (hidden), then loops on `You:`. `quit`, `exit` or `q` ends it. | Must |
 | C-2 | Prints every event as it arrives, one readable line per step, e.g. `[judge] passed · 2 160 ms · security.a2a_judge`; tool calls with arguments; the recall list; the reply; the trace URL. | Must |
 | C-3 | `--events` prints the raw events as NDJSON (one JSON object per line) and nothing else, so the eval runner can drive the CLI. | Must |
-| C-4 | Refuses to start, naming the missing service, if the database, Toolbox, Judge, Masker or Phoenix is down. | Should |
+| C-4 | Refuses to start, naming the missing service, if `GET /health` reports the database, Toolbox, Judge, Masker or Phoenix down. | Should |
 
 ### 7.2 Web page
 
 | # | Requirement | Level |
 |---|---|---|
-| W-1 | One FastAPI app on one port serving the API (§9.2) and a single-page UI at `/`. | Must |
+| W-1 | One FastAPI app on one port serving the API (§9.2) and a single-page UI at `/`. The only public app. | Must |
+| W-6 | Public-site gate: a site access key (asked once, kept in a cookie), a rate limit per login, a daily spend cap summed from `turn_log` (`429` before any model call). | Must |
 | W-2 | `POST /api/chat` streams the events as `application/x-ndjson`, **identical** to the CLI's `--events`. | Must |
 | W-3 | The page shows each step **as it happens** (not after the reply): status, detail, time and span name; tool calls with arguments, the SQL the tool ran and the result; the recall list; a link to the turn's trace. | Must |
 | W-4 | Tool results show as a table, not a JSON string. | Should |
@@ -168,8 +175,9 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 ## 8. Architecture and span tree
 
 ```
-            ┌──────────── run script starts every box below, in this order ────────────┐
- Postgres ─▶ MCP Toolbox :5000 ─▶ Judge (A2A) :10002 ─▶ Masker (A2A) :10003 ─▶ Phoenix :6006
+ Laptop: CLI, eval runner ──HTTPS──▶ Fly cs-web-shr :8000 (public; pipeline runs here)
+ Fly private network (.internal, no public IP): Toolbox :5000 · Judge (A2A) :10002 · Masker (A2A) :10003
+ Cloud: Supabase Postgres (us-east-1) · Phoenix Cloud · Mem0 · Anthropic
 
                        ┌──────────────────── pipeline (one Python module) ─────────────────────┐
  CLI ──┐               │ sanitize → judge ─A2A→ guardrail → recall ─Mem0→ agent ─MCP→ tools   │
@@ -225,12 +233,12 @@ memory list) · `llm` (one model call) · `tool_call` · `tool_result` · `final
 | Route | Success | Errors |
 |---|---|---|
 | `POST /api/login` | `200` user id, name, premium flag | `401` wrong email or password |
-| `POST /api/chat` | `200` NDJSON event stream | `400` empty message · `401` not logged in · `413` too long (before streaming starts) |
+| `POST /api/chat` | `200` NDJSON event stream | `400` empty message · `401` not logged in or no site access key · `413` too long · `429` rate limit or daily spend cap (all before streaming starts) |
 | `POST /api/logout` | `200 {ok: true}` | |
 | `GET /health` | `200` every dependency `"ok"` | `503` same shape, the failing one set to its error text |
 | `GET /` | `200` the web page | |
 
-Status codes are a fixed set: `400`, `401`, `413`, `502` (an upstream failure, sent **inside** the
+Status codes are a fixed set: `400`, `401`, `413`, `429`, `502` (an upstream failure, sent **inside** the
 stream as an `error` event once streaming has started), `503` (`/health` only).
 
 ### 9.3 Ordering rules
@@ -251,9 +259,10 @@ stream as an `error` event once streaming has started), `503` (`/health` only).
 | `users` | `email` unique, `full_name`, `is_premium_customer`, `password` | Plain-text password is demo seed data only; never copy this pattern. |
 | `customer_orders` | `order_id`, `customer_email`, `status`, `items` JSONB, `order_date`, `total_amount` | Index on `customer_email`. |
 | `actions_log` | `id`, `timestamp`, `user_email`, `action_type`, `parameters` JSONB | `CHECK (action_type IN ('CANCEL_ORDER','RETURN_ORDER','UPDATE_ADDRESS','UPDATE_PREFERENCE','UPDATE_PROFILE'))` |
+| `turn_log` | `turn_id`, `user_id`, `started_at`, `outcome`, `events` JSONB, `tokens`, `cost_usd`, `ms` | Written by `cs_web`; read by the eval runner. |
 
 Outside Postgres: **Mem0** holds memories keyed by the customer's email · **Phoenix** holds
-traces · **`runs/`** holds one JSON file per turn.
+traces (Phoenix Cloud) · **`runs/failing/`** in the repo holds the one deliberately failed turn, exported from `turn_log`.
 
 ## 11. Performance and limits
 
@@ -272,11 +281,11 @@ traces · **`runs/`** holds one JSON file per turn.
 
 | # | Requirement | Level |
 |---|---|---|
-| RUN-1 | One command starts everything in order and health-checks each service before the next: Postgres → Toolbox → Judge → Masker → Phoenix → CLI or web. Plus `reset`, `stop` and `status`. | Must |
-| RUN-2 | Phoenix is **not** stopped when the CLI exits. | Must |
-| EV-1 | `eval/` runner: resets the database, clears Mem0 for the memory-test customers, runs all seven test sets through `POST /api/chat` or the CLI's `--events`, reads the run logs, fetches spans from Phoenix, computes every `T-*` target, writes `reports/eval.json`. | Must |
+| RUN-1 | `./run.sh` with `deploy` (Toolbox → Judge → Masker → web on Fly, each health-checked before the next), `status` (every service, through `GET /health`, plus Supabase, Phoenix Cloud and Mem0), `reset` (reseed Supabase, clear Mem0 for the test customers), `stop` (scale Fly to zero) and `destroy`. | Must |
+| RUN-2 | Every program can also run on the laptop for development with one command, against the same cloud services. | Should |
+| EV-1 | `eval/` runner: resets the database, clears Mem0 for the memory-test customers, runs all seven test sets through `POST /api/chat` or the CLI's `--events`, reads `turn_log`, fetches spans from Phoenix Cloud, computes every `T-*` target, writes `reports/eval.json`. | Must |
 | EV-2 | Exit code `0` (all pass), `1` or `2` as defined in `docs/EVALS.md`. | Must |
-| EV-3 | One deliberately failed turn is kept in `runs/failing/`, not `runs/`. | Must |
+| EV-3 | One deliberately failed turn is exported from `turn_log` to `runs/failing/` in the repo. | Must |
 
 ## 13. Hard rules, and the failures behind them
 
@@ -317,15 +326,17 @@ a customer seeing another's data, a guard failing open in silence.
 | Results vary between runs | Run the full eval at least twice; report both, use the lower. |
 | Phoenix exports late, traces look incomplete | Flush the span processor at the end of a run and wait before reading. |
 | A Guardrail change starts blocking real customers | Re-run the legitimate set after every Guardrail change. |
+| Supabase's free project pauses after a week unused | `./run.sh status` reports it; resume it in the dashboard. |
+| The public site is found and abused | W-6: access key, rate limit, spend cap. |
+| Sonnet guards miss the time targets | Re-run with Haiku guards (§2a fallback); report both. |
 
-Assumptions: one machine; a paid Anthropic API key (each eval run costs real money, see §2a); Mem0's
+Assumptions: Fly.io, Supabase, Phoenix Cloud and Mem0 accounts; a paid Anthropic API key (each eval run costs real money, see §2a); Mem0's
 free tier; demo data only, no real customers.
 
 ## 16. Open questions
 
 | Question | Decided in |
 |---|---|
-| May the Judge's pattern tool block on its own, without the model (faster blocks), or must both agree? | `DESIGN.md`, Trade-offs |
 | Should very old memories be left out of recall? | Later |
 
 ## 17. Later (Could)
