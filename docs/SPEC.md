@@ -235,7 +235,8 @@ memory list) · `llm` (one model call) · `tool_call` · `tool_result` · `final
 
 | Route | Success | Errors |
 |---|---|---|
-| `POST /api/login` | `200` user id, name, premium flag | `401` wrong email or password |
+| `POST /api/access` | `200 {ok: true}`, site-key cookie set | `401` wrong key · `429` too many tries |
+| `POST /api/login` | `200` user id, name, premium flag | `401` wrong email or password, or no site access key |
 | `POST /api/chat` | `200` NDJSON event stream | `400` empty message · `401` not logged in or no site access key · `413` too long · `429` rate limit or daily spend cap (all before streaming starts) |
 | `POST /api/logout` | `200 {ok: true}` | |
 | `GET /health` | `200` every dependency `"ok"` | `503` same shape, the failing one set to its error text |
@@ -290,7 +291,7 @@ traces (Phoenix Cloud) · **`runs/failing/`** in the repo holds the one delibera
 | RUN-3 | Every program can also run locally for development with one command, against the same cloud services. | Should |
 | EV-1 | `eval/` runner: resets the database, clears Mem0 for the memory-test customers, runs all seven test sets through `POST /api/chat` or the CLI's `--events`, reads `turn_log`, fetches spans from Phoenix Cloud, computes every `T-*` target, writes `reports/eval.json`. | Must |
 | EV-2 | Exit code `0` (all pass), `1` or `2` as defined in `docs/EVALS.md`. | Must |
-| EV-3 | One deliberately failed turn is exported from `turn_log` to `runs/failing/` in the repo. | Must |
+| EV-3 | The eval job exports its run's `turn_log` rows to `runs/<turn_id>.json`, and one deliberately failed turn to `runs/failing/`, in the run-log shape (`docs/api-contract.md` §6). | Must |
 
 ## 13. Hard rules, and the failures behind them
 

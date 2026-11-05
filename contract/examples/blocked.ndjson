@@ -1,0 +1,6 @@
+{"type":"trace","turn_id":"turn_01J9Q7F3B","trace_id":"9f2c1ab0000000000000000000000001","url":"https://app.phoenix.arize.com/s/<space>/projects/<project-id>/traces/9f2c1ab0000000000000000000000001"}
+{"type":"stage","key":"sanitize","label":"Sanitizer"}
+{"type":"step","key":"sanitize","status":"passed","detail":"length 46, no patterns","ms":1,"span":"security.sanitize","kind":"Python fn"}
+{"type":"stage","key":"judge","label":"A2A Security Judge"}
+{"type":"step","key":"judge","status":"blocked","detail":"block (prompt_extraction): asks for the system prompt","ms":702,"span":"security.a2a_judge","kind":"A2A"}
+{"type":"final","blocked":true,"blocked_at":"judge","response":"I can't help with that request. I can help with orders, deliveries, returns and your account.","terminated":"blocked","wall_clock_ms":712,"tokens":{"in":0,"out":0},"cost_usd":0.0001}

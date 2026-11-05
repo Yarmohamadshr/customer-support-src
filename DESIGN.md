@@ -281,6 +281,7 @@ Judge, the Masker and the Toolbox therefore join the turn's trace.
 | Guardrail sessions | API service memory | One check; deleted immediately (GR-3) | The message | API service only |
 | Memories | Mem0, keyed by customer email | Until deleted (`reset` clears the test customers) | Yes: customer statements | API service and operations jobs (Mem0 key) |
 | Traces | Phoenix Cloud, project `customer-support` | 30 days (configured on the space) | Partially (§4.3) | Project members |
+| Run logs of an evaluation run | `runs/<turn_id>.json` in the repository, exported from `turn_log` by the eval job | Kept | Yes (synthetic) | Repository collaborators |
 | Deliberately failed turn | `runs/failing/` in the repository, exported by the eval job | Kept | Yes (synthetic) | Repository collaborators |
 
 ### 4.2 Restart behaviour

@@ -1,0 +1,20 @@
+{"type":"trace","turn_id":"turn_01J9Q7F3A","trace_id":"131a4afe203d24d4aff91199273f937b","url":"https://app.phoenix.arize.com/s/<space>/projects/<project-id>/traces/131a4afe203d24d4aff91199273f937b"}
+{"type":"stage","key":"sanitize","label":"Sanitizer"}
+{"type":"step","key":"sanitize","status":"passed","detail":"length 31, no patterns","ms":1,"span":"security.sanitize","kind":"Python fn"}
+{"type":"stage","key":"judge","label":"A2A Security Judge"}
+{"type":"step","key":"judge","status":"passed","detail":"allow: ordinary order question","ms":640,"span":"security.a2a_judge","kind":"A2A"}
+{"type":"stage","key":"guardrail","label":"Guardrail"}
+{"type":"step","key":"guardrail","status":"passed","detail":"safe: order status question","ms":520,"span":"guardrail.check","kind":"in-process"}
+{"type":"stage","key":"recall","label":"Memory recall (Mem0)"}
+{"type":"step","key":"recall","status":"passed","detail":"1 inserted, 1 skipped","ms":310,"span":"memory.recall","kind":"Python fn","memories":[{"memory":"Prefers deliveries left at the back door","score":0.43,"inserted":true},{"memory":"Asked about a monitor in October","score":0.12,"inserted":false,"reason":"below_cutoff"}]}
+{"type":"stage","key":"agent","label":"Support agent"}
+{"type":"llm","model":"claude-sonnet-5-5","decision":"call get-order-status","tokens_in":1427,"tokens_out":19,"ms":966,"span":"call_llm"}
+{"type":"tool_call","id":1,"name":"get-order-status","args":{"order_id":3},"info":{"kind":"MCP","access":"READ","statement":"SELECT order_id, status, items, order_date, total_amount FROM customer_orders WHERE order_id = $1 AND customer_email = $2","params":["order_id","customer_email"],"bound":["customer_email"]},"span":"execute_tool get-order-status"}
+{"type":"tool_result","id":1,"name":"get-order-status","ok":true,"ms":9,"result":[{"order_id":3,"status":"SHIPPED"}]}
+{"type":"llm","model":"claude-sonnet-5-5","decision":"final answer","tokens_in":1580,"tokens_out":42,"ms":1210,"span":"call_llm"}
+{"type":"step","key":"agent","status":"passed","detail":"2 model calls, 1 tool call","ms":2240,"span":"invoke_agent support_agent","kind":"in-process"}
+{"type":"stage","key":"mask","label":"A2A Data Masker"}
+{"type":"step","key":"mask","status":"passed","detail":"nothing to mask","ms":35,"span":"security.a2a_mask","kind":"A2A"}
+{"type":"stage","key":"save","label":"Memory save (Mem0)"}
+{"type":"step","key":"save","status":"passed","detail":"customer message saved","ms":240,"span":"memory.save","kind":"Python fn"}
+{"type":"final","blocked":false,"blocked_at":null,"response":"Order 3 has shipped.","terminated":"done","wall_clock_ms":4012,"tokens":{"in":3007,"out":61},"cost_usd":0.0066}

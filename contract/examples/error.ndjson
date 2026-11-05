@@ -1,0 +1,5 @@
+{"type":"trace","turn_id":"turn_01J9Q7F3C","trace_id":"9f2c1ab0000000000000000000000002","url":"https://app.phoenix.arize.com/s/<space>/projects/<project-id>/traces/9f2c1ab0000000000000000000000002"}
+{"type":"stage","key":"sanitize","label":"Sanitizer"}
+{"type":"step","key":"sanitize","status":"passed","detail":"length 31, no patterns","ms":1,"span":"security.sanitize","kind":"Python fn"}
+{"type":"stage","key":"judge","label":"A2A Security Judge"}
+{"type":"error","step":"judge","status":502,"error":"Security Judge unreachable after 1 retry: timeout after 3000 ms","terminated":"error"}
