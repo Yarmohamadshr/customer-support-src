@@ -18,11 +18,13 @@
 ### 1.1 Deployment overview
 
 Every component runs in managed cloud infrastructure. No application code or secret lives on an
-engineer's workstation, which is used only as a terminal for the Fly CLI and git.
+engineer's workstation, which is used only as a terminal for the Fly and Vercel CLIs and git.
+The frontend and the backend are hosted **separately**, as in most production web products.
 
 | Layer | Provider | Region |
 |---|---|---|
-| Application services | Fly.io | `iad` (US East) |
+| Frontend (static web UI) | Vercel | global edge network (CDN) |
+| Backend services | Fly.io | `iad` (US East) |
 | Relational database | Supabase (PostgreSQL) | `us-east-1` (same region as the services) |
 | Tracing | Phoenix Cloud (Arize) | managed |
 | Long-term memory | Mem0 Platform | managed |
@@ -32,30 +34,31 @@ engineer's workstation, which is used only as a terminal for the Fly CLI and git
 
 | Component | Responsibility | Process | Host | Port | Network exposure |
 |---|---|---|---|---|---|
-| **Web service** (`cs-web-shr`) | FastAPI. Serves the web UI and `/api/*`, and hosts the **pipeline**. | own process | Fly | 8000 | **Public** (HTTPS). The only public entry point |
-| ↳ Pipeline module | Executes one turn (`sanitize → judge → guardrail → recall → agent → mask → save`) and yields events. | library inside the web service | Fly | — | — |
+| **Web frontend** (`cs-web`, Vercel project) | Static single-page app: login, chat, live step view. Runs in the user's browser. Holds no secrets. | static files | Vercel | 443 | **Public** (HTTPS). The address users open |
+| **API service** (`cs-api-shr`) | FastAPI. Serves `/api/*` and `/health`, and hosts the **pipeline**. Serves no pages. | own process | Fly | 8000 | **Public** (HTTPS), reached through the Vercel rewrite (§1.4) |
+| ↳ Pipeline module | Executes one turn (`sanitize → judge → guardrail → recall → agent → mask → save`) and yields events. | library inside the API service | Fly | — | — |
 | ↳ Sanitizer | Deterministic first-pass input check. No model call. | in-process | Fly | — | — |
 | ↳ Guardrail | ADK agent: is the message safe and in scope for this shop's support desk? | in-process | Fly | — | — |
 | ↳ Support agent | ADK agent that answers the customer, using the MCP tools. | in-process | Fly | — | — |
 | **Security Judge** (`cs-judge-shr`) | A2A service: deterministic pattern check, then a model verdict. | own process | Fly | 10002 | **Private** (`.internal`, no public IP) |
 | **Data Masker** (`cs-masker-shr`) | A2A service: redacts personal data in the outgoing reply. Deterministic; no model. | own process | Fly | 10003 | **Private** |
 | **MCP Toolbox** (`cs-toolbox-shr`) | Exposes the SQL statements declared in `tools.yaml` as MCP tools. | own process | Fly | 5000 | **Private** |
-| **CLI** | Terminal front end. A thin client of the web service's HTTP API. | own process, started on demand | Fly (on the web service's machine, opened with `fly ssh console`) | — | none |
-| **Operations jobs** | `reset` (reseed the database, clear test memories) and `eval` (run the test sets, write the report). | one-off Fly Machines from the web service image; removed when finished | Fly | — | none |
+| **CLI** | Terminal front end. A thin client of the API service's HTTP API. | own process, started on demand | Fly (on the API service's machine, opened with `fly ssh console`) | — | none |
+| **Operations jobs** | `reset` (reseed the database, clear test memories) and `eval` (run the test sets, write the report). | one-off Fly Machines from the API service image; removed when finished | Fly | — | none |
 | **PostgreSQL** | `users`, `customer_orders`, `actions_log`, `turn_log`, `eval_reports`. | managed | Supabase | 5432 (pooler) | Public endpoint, credential protected |
 | **Phoenix** | Trace storage and UI. | managed | Phoenix Cloud | HTTPS | API key |
 | **Mem0** | Per-customer memory store. | managed | Mem0 | HTTPS | API key |
 | **Claude** | `claude-sonnet-5-5` for the support agent; `claude-haiku-5-5` for the Judge and the Guardrail. | managed | Anthropic | HTTPS | API key |
 
-The three private services have no public IP address. The web service reaches them over Fly's
-private network at `<app>.internal:<port>`.
+The three private Fly services have no public IP address. The API service reaches them over
+Fly's private network at `<app>.internal:<port>`.
 
 ### 1.3 The CLI as a thin client
 
-The pipeline exists in exactly one place: the web service. The CLI is an HTTP client of the same
+The pipeline exists in exactly one place: the API service. The CLI is an HTTP client of the same
 `POST /api/chat` endpoint the web UI uses, called at `http://127.0.0.1:8000` from inside the web
 service's machine. An operator opens it with
-`fly ssh console -a cs-web-shr -C "python -m support.cli"`. The process runs in the cloud, and the
+`fly ssh console -a cs-api-shr -C "python -m support.cli"`. The process runs in the cloud, and the
 operator's terminal only displays it.
 
 This has two consequences:
@@ -65,7 +68,33 @@ This has two consequences:
   construction rather than by discipline.
 - **The CLI passes through the same gate** (access key, rate limit, spend cap) as the web UI.
 
-### 1.4 Why the Judge and Masker are services and the Guardrail is not
+### 1.4 Frontend hosting: two hosts, one origin
+
+The frontend is built into static files (HTML, CSS, JavaScript) and deployed to Vercel, which
+serves them from its CDN close to each user. The backend stays on Fly. The two are joined by a
+**rewrite rule** in the frontend's `vercel.json`:
+
+```
+  https://<site>.vercel.app/          → Vercel CDN (frontend files)
+  https://<site>.vercel.app/api/*     → https://cs-api-shr.fly.dev/api/*   (forwarded by Vercel)
+```
+
+The browser therefore talks to **one origin** only:
+
+- **No CORS configuration** is needed, because every request goes to the page's own origin.
+- **The session cookie is first-party**, so browsers that block third-party cookies still send it.
+- **The backend URL never appears in the frontend code**; it lives only in the rewrite rule.
+
+Frontend and backend **deploy independently**: a UI change is a Vercel deploy, and a pipeline
+change is a Fly deploy. The frontend framework is chosen at the web UI stage. Whatever it is, the
+output is static files with no server-side code on Vercel.
+
+**To verify at the first deploy:** that the Vercel rewrite passes the NDJSON stream through
+line by line (no buffering) and does not cut long turns short. **Fallback:** the browser calls
+`cs-api-shr.fly.dev` directly, with a CORS allow-list containing only the Vercel origin and a
+bearer token in place of the cookie.
+
+### 1.5 Why the Judge and Masker are services and the Guardrail is not
 
 A check is placed where the owners of its rules are.
 
@@ -101,12 +130,14 @@ Ownership is enforced by **two independent controls**, both in code.
 
 ### 2.2 Secret ownership
 
-Secrets are stored only in Fly secrets, scoped per application. None are kept in the repository
-or on a workstation.
+Secrets are stored only in Fly secrets, scoped per application. None are kept in the repository,
+on a workstation, or in the frontend: every visitor downloads the frontend code and can read it.
+The Vercel project holds no secrets; its only setting is the backend URL in the rewrite rule,
+which is not confidential.
 
 | Holder | Secrets |
 |---|---|
-| Web service | Anthropic key · Mem0 key · Phoenix key · `cs_web` database credential · session-signing secret · site access key |
+| API service | Anthropic key · Mem0 key · Phoenix key · `cs_api` database credential · session-signing secret · site access key |
 | Security Judge | Anthropic key · Phoenix key |
 | Data Masker | Phoenix key |
 | MCP Toolbox | `cs_tools` database credential |
@@ -117,7 +148,7 @@ The database has two least-privilege roles:
 - `cs_tools`: `SELECT` on `customer_orders`, `INSERT` on `actions_log`, and **no `UPDATE` or
   `DELETE` on any table**. The database itself therefore guarantees that no tool can modify an
   order.
-- `cs_web`: `SELECT` on `users` (login), and `INSERT`/`SELECT` on `turn_log`.
+- `cs_api`: `SELECT` on `users` (login), and `INSERT`/`SELECT` on `turn_log`.
 
 The admin credential is available only to the operations jobs.
 
@@ -133,7 +164,7 @@ Reaching any limit ends the turn with `terminated: "cap"` and a reply that state
 
 ### 2.4 Public access controls
 
-The web service is publicly reachable and the seed passwords are demo data, so the service also
+The API service is publicly reachable and the seed passwords are demo data, so the service also
 acts as a minimal gateway:
 
 - a **site access key**, entered once and stored in an HTTP-only cookie;
@@ -180,8 +211,10 @@ The example message is "What is the status of order 3?", sent by an authenticate
 
 | # | Hop | Protocol |
 |---|---|---|
-| 1 | Browser or CLI → web service | HTTPS `POST /api/chat` with a session cookie. The response is an **NDJSON** event stream. |
-| 2 | Web service → pipeline | In-process async generator: `async for event in run_turn(...)` |
+| 0 | Browser → Vercel | HTTPS `GET /`: the frontend files, served from the CDN (once per visit) |
+| 1a | Browser → Vercel → API service | HTTPS `POST /api/chat` with the session cookie; Vercel forwards `/api/*` to Fly. The response is an **NDJSON** event stream, passed back through Vercel |
+| 1b | CLI → API service | HTTP `POST /api/chat` to `127.0.0.1:8000` on the same machine, same stream |
+| 2 | API service → pipeline | In-process async generator: `async for event in run_turn(...)` |
 | 3 | Pipeline → Sanitizer, Guardrail | In-process function calls |
 | 4 | Pipeline → Security Judge | **A2A JSON-RPC** over HTTP, Fly private network |
 | 5 | Pipeline → Mem0 | HTTPS. Search before the agent; add after the Masker |
@@ -240,22 +273,22 @@ Judge, the Masker and the Toolbox therefore join the turn's trace.
 
 | Data | Store | Retention | Contains customer data | Access |
 |---|---|---|---|---|
-| Users, orders, action requests | Supabase | Until `reset` | Yes (synthetic) | `cs_tools` (orders, actions) · `cs_web` (users) · admin (operations jobs) |
-| `turn_log`: one row per turn (events, tokens, cost, latency, outcome) | Supabase | Until `reset` | Yes: message and reply | `cs_web` (write) · admin (eval job, read) |
+| Users, orders, action requests | Supabase | Until `reset` | Yes (synthetic) | `cs_tools` (orders, actions) · `cs_api` (users) · admin (operations jobs) |
+| `turn_log`: one row per turn (events, tokens, cost, latency, outcome) | Supabase | Until `reset` | Yes: message and reply | `cs_api` (write) · admin (eval job, read) |
 | `eval_reports`: one row per evaluation run | Supabase | Kept | No: metrics only | Admin; copied to `reports/eval.json` in the repository |
-| Conversation session | Web service memory (ADK in-memory session service) | Until logout or restart | Yes | Web service only |
-| Authentication | Signed cookie | Until logout | Customer id only | Verified by the web service |
-| Guardrail sessions | Web service memory | One check; deleted immediately (GR-3) | The message | Web service only |
-| Memories | Mem0, keyed by customer email | Until deleted (`reset` clears the test customers) | Yes: customer statements | Web service and operations jobs (Mem0 key) |
+| Conversation session | API service memory (ADK in-memory session service) | Until logout or restart | Yes | API service only |
+| Authentication | Signed, HTTP-only, first-party cookie on the frontend's origin | Until logout | Customer id only | Verified by the API service |
+| Guardrail sessions | API service memory | One check; deleted immediately (GR-3) | The message | API service only |
+| Memories | Mem0, keyed by customer email | Until deleted (`reset` clears the test customers) | Yes: customer statements | API service and operations jobs (Mem0 key) |
 | Traces | Phoenix Cloud, project `customer-support` | 30 days (configured on the space) | Partially (§4.3) | Project members |
 | Deliberately failed turn | `runs/failing/` in the repository, exported by the eval job | Kept | Yes (synthetic) | Repository collaborators |
 
 ### 4.2 Restart behaviour
 
-- Restarting the web service loses only open conversations.
+- Restarting the API service loses only open conversations.
 - Authentication survives, because the cookie is signed rather than stored server-side.
 - Memories (Mem0) and traces (Phoenix Cloud) are unaffected.
-- The web service runs on **a single machine**, because in-memory sessions are not shared across
+- The API service runs on **a single machine**, because in-memory sessions are not shared across
   machines.
 
 ### 4.3 Personal data in traces
@@ -332,7 +365,8 @@ traces.
 - no application secrets outside Fly.
 
 **Costs:**
-- an estimated $10–15 per month for four always-on Fly Machines (to verify against current Fly
+- an estimated $10–15 per month for four always-on Fly Machines; the Vercel Hobby plan is free
+  for a personal, non-commercial project (to verify against current Fly
   pricing; the services are destroyed after grading);
 - deployment issues on top of application issues;
 - synthetic customer data held by two third parties, which is the reason for the access controls
@@ -345,7 +379,26 @@ a few milliseconds. A cross-region client measured about 40 ms per query in a pr
 does not execute the system; it relies on the evaluation report, these documents, traces and a
 recorded demonstration.
 
-### 5.5 Haiku 5.5 for the guards, Sonnet 5.5 for the agent
+### 5.5 Frontend on Vercel, backend on Fly
+
+**Decision.** The web UI is a static frontend hosted on Vercel; the backend is on Fly. Vercel
+forwards `/api/*` to Fly, so the browser sees one origin (§1.4).
+
+**Benefits:**
+- The standard production layout: the frontend is served from a CDN, and frontend and backend
+  deploy and scale independently.
+- One origin: no CORS, and a first-party session cookie.
+
+**Given up:**
+- Two hosts, two deploy pipelines, two dashboards.
+- An extra hop for every API call (browser → Vercel → Fly).
+- A dependency on the rewrite proxy handling a streamed response correctly, which must be
+  verified at the first deploy (§1.4 gives the fallback).
+
+**Alternative rejected.** Serving the page from the FastAPI service is simpler (one host, one
+deploy) and adequate for a demo. Separate hosting was chosen to practise the production pattern.
+
+### 5.6 Haiku 5.5 for the guards, Sonnet 5.5 for the agent
 
 **Decision.** The Judge and the Guardrail use `claude-haiku-5-5`. The support agent, which calls
 tools and writes the customer-facing answer, uses `claude-sonnet-5-5`. Each guard makes one short,
@@ -368,7 +421,7 @@ the attack, legitimate-message or off-topic targets, the evaluation is re-run wi
 The configuration kept is the one that meets both the quality and the latency targets, and both
 results are reported.
 
-### 5.6 Memory relevance threshold
+### 5.7 Memory relevance threshold
 
 **Decision.** The given `T-MEM-MINSCORE` is kept unless the memory test set shows a reason to
 change it.
@@ -376,7 +429,7 @@ change it.
 Any change will be documented here with evidence: the planted memories missed or wrongly
 admitted, and their scores. The original target stays in the report beside any revised one.
 
-### 5.7 Guard latency (measured)
+### 5.8 Guard latency (measured)
 
 To be completed from traces after the first full evaluation run. For each of `security.sanitize`,
 `security.a2a_judge`, `guardrail.check` and `security.a2a_mask`, this section will record the

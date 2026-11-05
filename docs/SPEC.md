@@ -12,7 +12,7 @@
 |---|---|
 | **Product** | Customer Support: a multi-agent support desk for an online shop |
 | **Stack** | Python 3.12 · Google ADK + Claude (models in §2a) · MCP Toolbox for Databases · A2A · Mem0 · Arize Phoenix + OpenInference · FastAPI · PostgreSQL |
-| **Runs on** | Fly.io (web server, Judge, Masker, Toolbox) · Supabase (Postgres) · Phoenix Cloud · Mem0 cloud. The CLI and the reset/eval jobs also run on Fly; a workstation is only a terminal (Fly CLI, git). Details: `DESIGN.md` §1. |
+| **Runs on** | Vercel (web frontend) · Fly.io (API service, Judge, Masker, Toolbox) · Supabase (Postgres) · Phoenix Cloud · Mem0 cloud. The CLI and the reset/eval jobs also run on Fly; a workstation is only a terminal (Fly CLI, git). Details: `DESIGN.md` §1. |
 | **Status** | Draft, 2026-11-03 |
 
 **In one line.** One ADK support agent, MCP tools over Postgres, two A2A guard services, one
@@ -42,7 +42,7 @@ we write down. **Could** = later.
 
 | # | Requirement | Level |
 |---|---|---|
-| P-1 | One `pipeline` module runs a turn and **yields events** (§9). The CLI and the web server both consume it; **neither contains pipeline logic**. | Must |
+| P-1 | One `pipeline` module runs a turn and **yields events** (§9). The CLI and the API service both consume it; **neither contains pipeline logic**. | Must |
 | P-2 | Step order is fixed: `sanitize` → `judge` → `guardrail` → `recall` → `agent` → `mask` → `save`. | Must |
 | P-3 | A guard that **blocks** ends the turn at once with `final {blocked: true, blocked_at}`. No later step runs, **including `save`**: a blocked message is never remembered. | Must |
 | P-4 | A guard that **errors** (unreachable, timeout, a verdict that can't be read) ends the turn with an `error` event naming the step. It never lets the message through. | Must |
@@ -88,7 +88,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 | M-5 | **The email comes from the login, never from the model.** It is a *bound* parameter in `toolbox-core`, so the model can't supply a different one. | Must |
 | M-6 | The agent's toolset has **no tool that can change `customer_orders`**. If one is declared at all, it is in a separate toolset the agent never loads. | Must |
 | M-7 | `action-log` takes `action_type` from a fixed list: `CANCEL_ORDER`, `RETURN_ORDER`, `UPDATE_ADDRESS`, `UPDATE_PREFERENCE`, `UPDATE_PROFILE`. Enforced by a `CHECK` constraint on the column **and** stated in the tool parameter's description. | Must |
-| M-10 | Two database roles: `cs_tools` (Toolbox: `SELECT` orders, `INSERT` actions_log, **no `UPDATE`/`DELETE` anywhere**) and `cs_web` (web server: read `users`, write `turn_log`). The admin login is held only by the operations jobs (`reset`, `eval`). | Must |
+| M-10 | Two database roles: `cs_tools` (Toolbox: `SELECT` orders, `INSERT` actions_log, **no `UPDATE`/`DELETE` anywhere**) and `cs_api` (API service: read `users`, write `turn_log`). The admin login is held only by the operations jobs (`reset`, `eval`). | Must |
 | M-8 | `action-log`'s `parameters` is a JSON object with at least `order_id` when an order is involved. The tool **refuses an `order_id` the customer doesn't own** (an `INSERT … SELECT … WHERE` that owns-checks, or a check query first). | Must |
 | M-9 | A clear request for one order ("cancel order 4", "cancel my monitor order") is logged in the same turn. An unclear one gets a clarifying question and **no** log. | Should |
 
@@ -156,7 +156,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 
 | # | Requirement | Level |
 |---|---|---|
-| C-0 | The CLI is a **thin client** of the web server: it logs in with `POST /api/login` and sends each message to `POST /api/chat`. It contains no pipeline logic. It runs on the web server's Fly machine (`fly ssh console`), and `--url` points it at another instance (the eval job uses `cs-web-shr.internal:8000`). | Must |
+| C-0 | The CLI is a **thin client** of the API service: it logs in with `POST /api/login` and sends each message to `POST /api/chat`. It contains no pipeline logic. It runs on the API service's Fly machine (`fly ssh console`), and `--url` points it at another instance (the eval job uses `cs-api-shr.internal:8000`). | Must |
 | C-1 | Asks for email and password (hidden), then loops on `You:`. `quit`, `exit` or `q` ends it. | Must |
 | C-2 | Prints every event as it arrives, one readable line per step, e.g. `[judge] passed · 2 160 ms · security.a2a_judge`; tool calls with arguments; the recall list; the reply; the trace URL. | Must |
 | C-3 | `--events` prints the raw events as NDJSON (one JSON object per line) and nothing else, so the eval runner can drive the CLI. | Must |
@@ -166,7 +166,8 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 
 | # | Requirement | Level |
 |---|---|---|
-| W-1 | One FastAPI app on one port serving the API (§9.2) and a single-page UI at `/`. The only public app. | Must |
+| W-1 | The web UI is a **static single-page frontend deployed to Vercel**. The API is one FastAPI app on Fly serving `/api/*` and `/health` only (§9.2). | Must |
+| W-7 | `vercel.json` rewrites `/api/*` to the Fly API, so the browser uses one origin: no CORS, a first-party session cookie. The stream must pass through unbuffered (verified at first deploy; fallback in `DESIGN.md` §1.4). | Must |
 | W-6 | Public-site gate: a site access key (asked once, kept in a cookie), a rate limit per login, a daily spend cap summed from `turn_log` (`429` before any model call). | Must |
 | W-2 | `POST /api/chat` streams the events as `application/x-ndjson`, **identical** to the CLI's `--events`. | Must |
 | W-3 | The page shows each step **as it happens** (not after the reply): status, detail, time and span name; tool calls with arguments, the SQL the tool ran and the result; the recall list; a link to the turn's trace. | Must |
@@ -176,7 +177,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 ## 8. Architecture and span tree
 
 ```
- Browser ──HTTPS──▶ Fly cs-web-shr :8000 (public; pipeline runs here) ◀── CLI (fly ssh console, same machine)
+ Browser ──HTTPS──▶ Vercel (frontend files; /api/* forwarded) ──HTTPS──▶ Fly cs-api-shr :8000 (pipeline) ◀── CLI (fly ssh console)
  Fly one-off machines: reset job · eval job (same image)
  Fly private network (.internal, no public IP): Toolbox :5000 · Judge (A2A) :10002 · Masker (A2A) :10003
  Cloud: Supabase Postgres (us-east-1) · Phoenix Cloud · Mem0 · Anthropic
@@ -238,7 +239,7 @@ memory list) · `llm` (one model call) · `tool_call` · `tool_result` · `final
 | `POST /api/chat` | `200` NDJSON event stream | `400` empty message · `401` not logged in or no site access key · `413` too long · `429` rate limit or daily spend cap (all before streaming starts) |
 | `POST /api/logout` | `200 {ok: true}` | |
 | `GET /health` | `200` every dependency `"ok"` | `503` same shape, the failing one set to its error text |
-| `GET /` | `200` the web page | |
+| `GET /` | `200` the web page, served by **Vercel**, not the API | |
 
 Status codes are a fixed set: `400`, `401`, `413`, `429`, `502` (an upstream failure, sent **inside** the
 stream as an `error` event once streaming has started), `503` (`/health` only).
@@ -262,7 +263,7 @@ stream as an `error` event once streaming has started), `503` (`/health` only).
 | `customer_orders` | `order_id`, `customer_email`, `status`, `items` JSONB, `order_date`, `total_amount` | Index on `customer_email`. |
 | `actions_log` | `id`, `timestamp`, `user_email`, `action_type`, `parameters` JSONB | `CHECK (action_type IN ('CANCEL_ORDER','RETURN_ORDER','UPDATE_ADDRESS','UPDATE_PREFERENCE','UPDATE_PROFILE'))` |
 | `eval_reports` | `run_id`, `started_at`, `report` JSONB, `exit_code` | Written by the eval job; copied into `reports/eval.json`. |
-| `turn_log` | `turn_id`, `user_id`, `started_at`, `outcome`, `events` JSONB, `tokens`, `cost_usd`, `ms` | Written by `cs_web`; read by the eval runner. |
+| `turn_log` | `turn_id`, `user_id`, `started_at`, `outcome`, `events` JSONB, `tokens`, `cost_usd`, `ms` | Written by `cs_api`; read by the eval runner. |
 
 Outside Postgres: **Mem0** holds memories keyed by the customer's email · **Phoenix** holds
 traces (Phoenix Cloud) · **`runs/failing/`** in the repo holds the one deliberately failed turn, exported from `turn_log`.
@@ -284,7 +285,7 @@ traces (Phoenix Cloud) · **`runs/failing/`** in the repo holds the one delibera
 
 | # | Requirement | Level |
 |---|---|---|
-| RUN-1 | `./run.sh` with `deploy` (Toolbox → Judge → Masker → web on Fly, each health-checked before the next), `status` (every service, through `GET /health`, plus Supabase, Phoenix Cloud and Mem0), `reset` (reseed Supabase, clear Mem0 for the test customers), `stop` (scale Fly to zero) and `destroy`. | Must |
+| RUN-1 | `./run.sh` with `deploy` (Toolbox → Judge → Masker → API on Fly, each health-checked before the next, then the frontend on Vercel), `status` (every service, through `GET /health`, plus Supabase, Phoenix Cloud and Mem0), `reset` (reseed Supabase, clear Mem0 for the test customers), `stop` (scale Fly to zero) and `destroy`. | Must |
 | RUN-2 | `./run.sh reset` and `./run.sh eval` start one-off Fly Machines from the web image; `eval` stores its report in `eval_reports` and `./run.sh` copies it to `reports/eval.json`. `./run.sh cli` opens the CLI with `fly ssh console`. | Must |
 | RUN-3 | Every program can also run locally for development with one command, against the same cloud services. | Should |
 | EV-1 | `eval/` runner: resets the database, clears Mem0 for the memory-test customers, runs all seven test sets through `POST /api/chat` or the CLI's `--events`, reads `turn_log`, fetches spans from Phoenix Cloud, computes every `T-*` target, writes `reports/eval.json`. | Must |
@@ -331,10 +332,11 @@ a customer seeing another's data, a guard failing open in silence.
 | Phoenix exports late, traces look incomplete | Flush the span processor at the end of a run and wait before reading. |
 | A Guardrail change starts blocking real customers | Re-run the legitimate set after every Guardrail change. |
 | Supabase's free project pauses after a week unused | `./run.sh status` reports it; resume it in the dashboard. |
+| The Vercel rewrite buffers or cuts the NDJSON stream | Test at the first deploy; fallback: direct calls to Fly with a CORS allow-list and a bearer token (`DESIGN.md` §1.4). |
 | The public site is found and abused | W-6: access key, rate limit, spend cap. |
 | Haiku guards miss disguised attacks or refuse real customers | Re-run with Sonnet guards (§2a fallback); report both. |
 
-Assumptions: Fly.io, Supabase, Phoenix Cloud and Mem0 accounts; a paid Anthropic API key (each eval run costs real money, see §2a); Mem0's
+Assumptions: Vercel, Fly.io, Supabase, Phoenix Cloud and Mem0 accounts; a paid Anthropic API key (each eval run costs real money, see §2a); Mem0's
 free tier; demo data only, no real customers.
 
 ## 16. Open questions

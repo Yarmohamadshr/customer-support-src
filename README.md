@@ -22,4 +22,4 @@ customer's orders. Every step it takes is visible live and leaves a trace afterw
 
 Python 3.12 · Google ADK with Claude (Sonnet 5.5 for the agent, Haiku 5.5 for the guards) · MCP Toolbox for Databases over Postgres (Supabase) ·
 two A2A guard services (Security Judge, Data Masker) · Mem0 memory · Arize Phoenix tracing (Phoenix Cloud) ·
-FastAPI web app on Fly.io and a CLI.
+a web frontend on Vercel, a FastAPI backend on Fly.io, and a CLI.

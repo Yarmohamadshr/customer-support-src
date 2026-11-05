@@ -52,8 +52,8 @@ The shop has ten customers, with fictional data seeded into the database.
 
 ## 4. Non-goals
 
-- **Small hosting only.** Our programs run on Fly.io, the database on Supabase and the traces on
-  Phoenix Cloud, so the demo is a link. No scaling, no custom domain, no uptime promise; destroyed
+- **Small hosting only.** The web frontend runs on Vercel, the backend services on Fly.io, the
+  database on Supabase and the traces on Phoenix Cloud, so the demo is a link. No scaling, no custom domain, no uptime promise; destroyed
   after grading. How and why: `DESIGN.md`.
 - **No real login security.** Demo passwords are stored plain in the seed. Because the site is
   public, a site access key, a rate limit and a daily spend cap stop strangers using it. The lesson is *who may
