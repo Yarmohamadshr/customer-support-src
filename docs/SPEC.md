@@ -59,8 +59,8 @@ class with the official `anthropic` Python SDK underneath. The key lives in `.en
 | # | Part | Model id | Why this one | Price per 1M tokens (in / out) |
 |---|---|---|---|---|
 | LLM-1 | Support agent (tools, answers) | `claude-sonnet-5-5` | Strong tool use and writing; fast enough for the time targets | $2 / $10 |
-| LLM-2 | Security Judge (allow / block) | `claude-sonnet-5-5` | A missed disguised attack costs more than a few cents; speed risk noted in `DESIGN.md` Trade-offs | $2 / $10 |
-| LLM-3 | Guardrail (safe / unsafe, on-topic) | `claude-sonnet-5-5` | Same: a wrongly refused customer is the failure this product is built against | $2 / $10 |
+| LLM-2 | Security Judge (allow / block) | `claude-haiku-5-5` | A short allow/block reading; must be fast so a block is cheaper than an answer | $0.10 / $0.50 |
+| LLM-3 | Guardrail (safe / unsafe, on-topic) | `claude-haiku-5-5` | Same: one short decision per message, on every turn | $0.10 / $0.50 |
 
 | # | Requirement | Level |
 |---|---|---|
@@ -69,9 +69,10 @@ class with the official `anthropic` Python SDK underneath. The key lives in `.en
 | LLM-6 | The two guard models answer with structured output (a fixed JSON shape). Forced `tool_choice` is not available on these models, so the shape comes from structured output or a strict tool with `tool_choice: auto`. An answer that doesn't match the shape is an error (P-4). | Must |
 | LLM-7 | A refusal (`stop_reason: "refusal"`) or a cut-off answer (`max_tokens`) from any model is an error event naming the step, never a pass. | Must |
 
-Rough cost, to be replaced by measured numbers: about $0.025 per passing message (three Sonnet
-calls or more), about $4–6 per full eval run. Fallback if the time targets fail: Haiku 5.5
-(`claude-haiku-5-5`, $0.10 / $0.50) for the guards, changed in the one config file (LLM-4).
+Rough cost, to be replaced by measured numbers: about $0.015 per passing message (two Haiku
+guard calls plus the Sonnet agent), about $2–3 per full eval run. Fallback if the guards miss the
+attack or legitimate-message targets: Sonnet 5.5 (`claude-sonnet-5-5`, $2 / $10) for the guards,
+changed in the one config file (LLM-4).
 
 Mem0's cloud service uses its own model to extract memories; that model is
 Mem0's, not ours, and is not billed to the Anthropic key.
@@ -331,7 +332,7 @@ a customer seeing another's data, a guard failing open in silence.
 | A Guardrail change starts blocking real customers | Re-run the legitimate set after every Guardrail change. |
 | Supabase's free project pauses after a week unused | `./run.sh status` reports it; resume it in the dashboard. |
 | The public site is found and abused | W-6: access key, rate limit, spend cap. |
-| Sonnet guards miss the time targets | Re-run with Haiku guards (§2a fallback); report both. |
+| Haiku guards miss disguised attacks or refuse real customers | Re-run with Sonnet guards (§2a fallback); report both. |
 
 Assumptions: Fly.io, Supabase, Phoenix Cloud and Mem0 accounts; a paid Anthropic API key (each eval run costs real money, see §2a); Mem0's
 free tier; demo data only, no real customers.

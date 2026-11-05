@@ -146,7 +146,7 @@ These failures were observed in an earlier reference build of this product. Each
 | Traces arrive late and look incomplete | Flush at the end of each run and wait before reading. |
 | A Guardrail prompt change starts blocking real customers | Re-run the legitimate set after every Guardrail change. |
 | A stranger finds the public site and spends our model credit | Site access key, rate limit per login, daily spend cap (`DESIGN.md`). |
-| Sonnet guards make turns too slow | Model ids are one config line; re-run the eval with Haiku guards and keep what passes. |
+| The small guard model misses disguised attacks or refuses real customers | Model ids are one config line; re-run the eval with Sonnet guards and keep what passes. |
 
 ## 11. Open questions
 

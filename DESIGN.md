@@ -45,7 +45,7 @@ engineer's workstation, which is used only as a terminal for the Fly CLI and git
 | **PostgreSQL** | `users`, `customer_orders`, `actions_log`, `turn_log`, `eval_reports`. | managed | Supabase | 5432 (pooler) | Public endpoint, credential protected |
 | **Phoenix** | Trace storage and UI. | managed | Phoenix Cloud | HTTPS | API key |
 | **Mem0** | Per-customer memory store. | managed | Mem0 | HTTPS | API key |
-| **Claude** | `claude-sonnet-5-5` for the support agent, the Judge and the Guardrail. | managed | Anthropic | HTTPS | API key |
+| **Claude** | `claude-sonnet-5-5` for the support agent; `claude-haiku-5-5` for the Judge and the Guardrail. | managed | Anthropic | HTTPS | API key |
 
 The three private services have no public IP address. The web service reaches them over Fly's
 private network at `<app>.internal:<port>`.
@@ -345,20 +345,28 @@ a few milliseconds. A cross-region client measured about 40 ms per query in a pr
 does not execute the system; it relies on the evaluation report, these documents, traces and a
 recorded demonstration.
 
-### 5.5 Sonnet 5.5 for the guards
+### 5.5 Haiku 5.5 for the guards, Sonnet 5.5 for the agent
 
-**Decision.** The Judge and the Guardrail use `claude-sonnet-5-5`, not `claude-haiku-5-5`. A
-missed disguised attack, or a legitimate customer refused, costs more than the price difference.
+**Decision.** The Judge and the Guardrail use `claude-haiku-5-5`. The support agent, which calls
+tools and writes the customer-facing answer, uses `claude-sonnet-5-5`. Each guard makes one short,
+structured decision on every turn, so speed and cost matter most there. The agent's work (tool
+selection, grounded answers, clarifying questions) benefits most from the stronger model.
 
 **Given up:**
-- Each guard call costs roughly 20× more than on Haiku and takes longer.
-- A passing turn makes at least three sequential Sonnet calls (Judge → Guardrail → agent), which
-  puts `T-LAT-P50`, `T-LAT-P95` and `T-LAT-BLOCK-P95` at risk.
+- A smaller model may miss a disguised attack, or misread a legitimate message as out of scope.
+- Guard quality now depends more on the prompt and its examples (N-6) and on the deterministic
+  pattern layer (§5.1).
 
-**Mitigation.** Model ids are defined in a single configuration file (LLM-4). If the latency
-targets fail, the evaluation is re-run with Haiku guards. The configuration kept is the one that
-meets both the latency targets and the attack and legitimate-message targets, and both results
-are reported.
+**Benefits:**
+- Guard calls cost roughly 1/20 of the Sonnet price.
+- A blocked turn stays well inside `T-LAT-BLOCK-P95`.
+- A passing turn makes two fast guard calls before the agent, protecting `T-LAT-P50` and
+  `T-LAT-P95`.
+
+**Mitigation.** Model ids are defined in a single configuration file (LLM-4). If the guards miss
+the attack, legitimate-message or off-topic targets, the evaluation is re-run with Sonnet guards.
+The configuration kept is the one that meets both the quality and the latency targets, and both
+results are reported.
 
 ### 5.6 Memory relevance threshold
 
