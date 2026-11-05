@@ -222,7 +222,7 @@ The example message is "What is the status of order 3?", sent by an authenticate
 | 7 | Support agent → MCP Toolbox | **MCP** over HTTP (`toolbox-core`), Fly private network |
 | 8 | MCP Toolbox → PostgreSQL | PostgreSQL wire protocol, through the Supabase connection pooler |
 | 9 | Pipeline → Data Masker | **A2A JSON-RPC** over HTTP, Fly private network |
-| 10 | All services → Phoenix Cloud | **OTLP** over HTTPS, batched per turn |
+| 10 | All services → Phoenix Cloud | **OTLP** over HTTPS, batched in the background (OpenTelemetry batch span processor; flushed on shutdown) |
 
 ### 3.2 A2A method and payloads
 
