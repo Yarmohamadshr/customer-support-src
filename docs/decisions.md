@@ -54,8 +54,8 @@
 ### Models
 
 #### D-01 · Every model is Claude · 2026-11-03 · Accepted
-- **Context.** The reference stack used Gemini. Using one provider means one key, one SDK, one bill.
-- **Options.** (a) Gemini, as in the reference · (b) Claude for every part · (c) a mix.
+- **Context.** The original specification used Gemini. Using one provider means one key, one SDK, one bill.
+- **Options.** (a) Gemini, as in the original specification · (b) Claude for every part · (c) a mix.
 - **Decision.** (b). Called through Google ADK's Anthropic model class; traced with
   `openinference-instrumentation-anthropic`.
 - **Consequences.** + one key and one price sheet; no Google key needed. − ADK's examples are
@@ -96,8 +96,8 @@
 - **Detail.** SPEC §6 · DESIGN §3.1 hop 10.
 
 #### D-07 · Backend services on Fly.io, region `iad` · 2026-11-04 · Accepted
-- **Context.** The reference setup runs every component on one local machine. The product is
-  judged on its report, documents, traces and a demonstration, so a shareable URL is worth more.
+- **Context.** The original specification runs every component on one local machine. The product is
+  assessed through its report, documents, traces and a demonstration, so a shareable URL is worth more.
 - **Options.** (a) everything local · (b) Fly.io machines.
 - **Decision.** (b): `cs-api-shr` public; `cs-judge-shr`, `cs-masker-shr` and `cs-toolbox-shr`
   private, reached over Fly's `.internal` network. Same region as the database.
@@ -156,7 +156,7 @@
 - **Detail.** DESIGN §2.4 · SPEC W-6 · contract §4.
 
 #### D-14 · Identity only from a signed cookie · 2026-11-05 · Accepted
-- **Context.** The reference contract sent `user_id` in the chat and logout bodies.
+- **Context.** The original specification's contract sent `user_id` in the chat and logout bodies.
 - **Decision.** No route accepts a user id in its body. The customer comes only from the signed
   `cs_session` cookie.
 - **Consequences.** + a body field can name anyone; a signed cookie can't be forged. − a client

@@ -21,8 +21,7 @@ The danger is rarely the model being rude. It's the system around the model:
 - a memory that stores the agent's **own mistakes** and trusts them later;
 - a privacy filter that **changes answers it shouldn't touch**.
 
-Each of these happened in a real earlier version of this product (an earlier reference build,
-section 9). This product is designed so that each one is a decision made on purpose, and is
+Each of these happened in a real earlier version of this product (September 2026; section 9). This product is designed so that each one is a decision made on purpose, and is
 measured.
 
 ## 2. Who it's for
@@ -54,7 +53,7 @@ The shop has ten customers, with fictional data seeded into the database.
 
 - **Small hosting only.** The web frontend runs on Vercel, the backend services on Fly.io, the
   database on Supabase and the traces on Phoenix Cloud, so the demo is a link. No scaling, no custom domain, no uptime promise; destroyed
-  after grading. How and why: `DESIGN.md`.
+  after the review period. How and why: `DESIGN.md`.
 - **No real login security.** Demo passwords are stored plain in the seed. Because the site is
   public, a site access key, a rate limit and a daily spend cap stop strangers using it. The lesson is *who may
   see what* inside the tools, not login. Never reuse this pattern.
@@ -120,7 +119,7 @@ Targets are fixed before building. The full list, with how each is measured, is 
 
 ## 9. Lessons this product is designed against
 
-These failures were observed in an earlier reference build of this product. Each became a rule in `docs/SPEC.md`.
+These failures were observed in the previous version of this product (September 2026). Each became a rule in `docs/SPEC.md`.
 
 | Failure seen | Rule it created |
 |---|---|

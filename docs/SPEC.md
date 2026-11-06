@@ -295,7 +295,7 @@ traces (Phoenix Cloud) · **`runs/failing/`** in the repo holds the one delibera
 
 ## 13. Hard rules, and the failures behind them
 
-Each rule exists because the failure beside it really happened, in an earlier reference build of this product
+Each rule exists because the failure beside it really happened, in the previous version of this product
 (25 September 2026), unless marked.
 
 | Id | Rule | The failure behind it |

@@ -260,9 +260,9 @@ deliberately failed turn to `runs/failing/`, in this shape:
 - A failed tool call has `ok: false` and a non-empty `error`.
 - `source` is `web`, `cli` or `eval`, so the spend cap and the reports can tell the traffic apart.
 
-## 7. Differences from the reference contract
+## 7. Differences from the original specification
 
-The product's brief included a reference contract. This contract keeps its event types, fields,
+The original specification included a contract. This contract keeps its event types, fields,
 ordering rules and status set. It changes four things, each for a stated reason:
 
 | Change | Reason |

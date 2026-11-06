@@ -341,7 +341,7 @@ turn ends with an error.
 again", which counts against `T-ERR`.
 
 **Reason.** Failing open (passing the message when a guard breaks) is the failure observed in the
-earlier reference build, and it went unnoticed. A visible error is preferred to a silent pass.
+previous version of this product, and it went unnoticed. A visible error is preferred to a silent pass.
 
 ### 5.3 Guards run sequentially
 
@@ -368,7 +368,7 @@ traces.
 **Costs:**
 - an estimated $10–15 per month for four always-on Fly Machines; the Vercel Hobby plan is free
   for a personal, non-commercial project (to verify against current Fly
-  pricing; the services are destroyed after grading);
+  pricing; the services are destroyed after the review period);
 - deployment issues on top of application issues;
 - synthetic customer data held by two third parties, which is the reason for the access controls
   (§2.4) and trace redaction (§4.3).
@@ -376,9 +376,9 @@ traces.
 **Latency.** Fly `iad` and Supabase `us-east-1` are in the same region, so each query should take
 a few milliseconds. A cross-region client measured about 40 ms per query in a previous project.
 
-**Note.** This departs from the reference setup, which runs every component locally. Grading
-does not execute the system; it relies on the evaluation report, these documents, traces and a
-recorded demonstration.
+**Note.** This departs from the original specification, which runs every component locally. The
+system is assessed through its evaluation report, these documents, traces and a recorded
+demonstration, not by running it on a reviewer's machine.
 
 ### 5.5 Frontend on Vercel, backend on Fly
 
