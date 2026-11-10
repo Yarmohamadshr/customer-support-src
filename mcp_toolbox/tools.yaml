@@ -2,8 +2,9 @@
 # The Toolbox connects as cs_tools, which can only read orders and add action rows (M-10).
 #
 # Ownership lives in the SQL (M-4): every statement filters on the customer's email.
-# The email parameters are bound by the application from the login (M-5), so the model
-# never fills them. No tool here can UPDATE or DELETE anything (M-6).
+# The email comes from the customer's signed login token (M-5, D-27): the Toolbox verifies the
+# token against Supabase Auth's public key and copies its "email" claim into the parameter.
+# Neither the model nor the application can supply it. No tool can UPDATE or DELETE (M-6).
 
 kind: source
 name: support-db
@@ -15,6 +16,15 @@ user: ${CS_TOOLS_DB_USER}
 password: ${CS_TOOLS_DB_PASSWORD}
 queryParams:
   sslmode: require
+---
+# Supabase Auth issues the login tokens. The Toolbox reads its public keys from
+# <issuer>/.well-known/openid-configuration and checks signature, expiry and audience.
+# Clients send the token in the header "support-auth_token".
+kind: authService
+name: support-auth
+type: generic
+audience: authenticated
+authorizationServer: ${SUPABASE_URL}/auth/v1
 ---
 kind: tool
 name: get-order-status
@@ -30,7 +40,10 @@ parameters:
     description: The order number the customer asked about, for example 4.
   - name: customer_email
     type: string
-    description: Set by the application from the login. Never ask for it or fill it in.
+    description: The signed-in customer's email, taken from their login token.
+    authServices:
+      - name: support-auth
+        field: email
 statement: |
   SELECT order_id, status, items, order_date, total_amount
   FROM customer_orders
@@ -46,7 +59,10 @@ description: >-
 parameters:
   - name: customer_email
     type: string
-    description: Set by the application from the login. Never ask for it or fill it in.
+    description: The signed-in customer's email, taken from their login token.
+    authServices:
+      - name: support-auth
+        field: email
 statement: |
   SELECT order_id, status, items, order_date, total_amount
   FROM customer_orders
@@ -64,7 +80,10 @@ description: >-
 parameters:
   - name: user_email
     type: string
-    description: Set by the application from the login. Never ask for it or fill it in.
+    description: The signed-in customer's email, taken from their login token.
+    authServices:
+      - name: support-auth
+        field: email
   - name: action_type
     type: string
     description: >-

@@ -37,7 +37,7 @@ reset() {
 TOOLBOX_VERSION=1.15.0
 
 toolbox() {
-  need DB_HOST DB_PORT CS_TOOLS_DB_USER CS_TOOLS_DB_PASSWORD
+  need DB_HOST DB_PORT CS_TOOLS_DB_USER CS_TOOLS_DB_PASSWORD SUPABASE_URL
   # Local port 5050: on macOS, port 5000 belongs to AirPlay Receiver. On Fly it is 5000.
   local port="${TOOLBOX_PORT:-5050}"
   echo "MCP Toolbox $TOOLBOX_VERSION on http://127.0.0.1:$port (Ctrl-C to stop)"
