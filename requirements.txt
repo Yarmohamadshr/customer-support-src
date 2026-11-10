@@ -1,0 +1,10 @@
+# Python 3.12. Exact versions: every package our code imports is pinned here, even when
+# another package would pull it in (a slimmer image must not lose it). After any change:
+#   pip install -r requirements.txt && pip check
+google-adk==2.14.0        # agent framework: LlmAgent, Runner, sessions
+anthropic==2.8.0          # Claude models, used by the agent
+toolbox-core==1.4.0       # loads the MCP Toolbox tools; sends the login token with each call
+httpx==0.28.1             # Supabase Auth login (POST /auth/v1/token)
+psycopg[binary]==3.3.8    # Postgres driver for the reset/eval jobs and turn_log
+pydantic==2.14.3          # API contract models (contract/)
+pytest==9.0.1             # tests
