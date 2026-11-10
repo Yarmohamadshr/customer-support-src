@@ -34,10 +34,22 @@ reset() {
   echo "memory: not cleared yet (Mem0 clearing is built in Stage 8)"
 }
 
+TOOLBOX_VERSION=1.15.0
+
+toolbox() {
+  need DB_HOST DB_PORT CS_TOOLS_DB_USER CS_TOOLS_DB_PASSWORD
+  # Local port 5050: on macOS, port 5000 belongs to AirPlay Receiver. On Fly it is 5000.
+  local port="${TOOLBOX_PORT:-5050}"
+  echo "MCP Toolbox $TOOLBOX_VERSION on http://127.0.0.1:$port (Ctrl-C to stop)"
+  exec npx --yes "@toolbox-sdk/server@$TOOLBOX_VERSION" --config mcp_toolbox/tools.yaml \
+    --enable-api --address 127.0.0.1 --port "$port" --disable-reload
+}
+
 case "${1:-}" in
   reset) reset ;;
+  toolbox) toolbox ;;
   deploy|status|stop|destroy|eval|cli)
     echo "./run.sh $1: not built yet (see docs/SPEC.md RUN-1, RUN-2)" >&2; exit 1 ;;
   *)
-    echo "usage: ./run.sh reset | deploy | status | stop | destroy | eval | cli" >&2; exit 2 ;;
+    echo "usage: ./run.sh reset | toolbox | deploy | status | stop | destroy | eval | cli" >&2; exit 2 ;;
 esac

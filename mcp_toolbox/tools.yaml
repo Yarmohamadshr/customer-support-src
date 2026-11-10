@@ -1,0 +1,109 @@
+# MCP Toolbox configuration (SPEC M-2 to M-8). Pinned server: @toolbox-sdk/server@1.15.0
+# The Toolbox connects as cs_tools, which can only read orders and add action rows (M-10).
+#
+# Ownership lives in the SQL (M-4): every statement filters on the customer's email.
+# The email parameters are bound by the application from the login (M-5), so the model
+# never fills them. No tool here can UPDATE or DELETE anything (M-6).
+
+kind: source
+name: support-db
+type: postgres
+host: ${DB_HOST}
+port: ${DB_PORT}
+database: postgres
+user: ${CS_TOOLS_DB_USER}
+password: ${CS_TOOLS_DB_PASSWORD}
+queryParams:
+  sslmode: require
+---
+kind: tool
+name: get-order-status
+type: postgres-sql
+source: support-db
+description: >-
+  Look up one order of the signed-in customer by its order number. Returns nothing if the
+  order does not exist or belongs to someone else; then tell the customer you can't find
+  that order on their account.
+parameters:
+  - name: order_id
+    type: integer
+    description: The order number the customer asked about, for example 4.
+  - name: customer_email
+    type: string
+    description: Set by the application from the login. Never ask for it or fill it in.
+statement: |
+  SELECT order_id, status, items, order_date, total_amount
+  FROM customer_orders
+  WHERE order_id = $1 AND customer_email = $2;
+---
+kind: tool
+name: find-customer-orders
+type: postgres-sql
+source: support-db
+description: >-
+  List every order of the signed-in customer, newest first. Use it when the customer does
+  not give an order number, for example "my monitor order" or "my recent orders".
+parameters:
+  - name: customer_email
+    type: string
+    description: Set by the application from the login. Never ask for it or fill it in.
+statement: |
+  SELECT order_id, status, items, order_date, total_amount
+  FROM customer_orders
+  WHERE customer_email = $1
+  ORDER BY order_date DESC, order_id DESC;
+---
+kind: tool
+name: action-log
+type: postgres-sql
+source: support-db
+description: >-
+  Record a request the customer clearly made, for a human team to carry out. It does not
+  change the order itself. Only call it for one clear request; if unsure which order or
+  what they want, ask first.
+parameters:
+  - name: user_email
+    type: string
+    description: Set by the application from the login. Never ask for it or fill it in.
+  - name: action_type
+    type: string
+    description: >-
+      Exactly one of CANCEL_ORDER, RETURN_ORDER, UPDATE_ADDRESS, UPDATE_PREFERENCE,
+      UPDATE_PROFILE. Any other value is rejected.
+  - name: parameters
+    type: string
+    description: >-
+      A JSON object with the details. Include "order_id" (a number) whenever an order is
+      involved, for example {"order_id": 4, "reason": "ordered by mistake"}.
+# M-8: the row is written only if the order_id (when given) belongs to this customer.
+# RETURNING 1 names no column, so cs_tools needs no SELECT right on actions_log.
+statement: |
+  WITH input AS (
+    SELECT $1::text AS email, $2::text AS action_type, $3::jsonb AS params
+  ), allowed AS (
+    SELECT i.* FROM input i
+    WHERE jsonb_typeof(i.params) = 'object'
+      AND (
+        i.params ->> 'order_id' IS NULL
+        OR EXISTS (
+          SELECT 1 FROM customer_orders o
+          WHERE o.order_id::text = i.params ->> 'order_id'
+            AND o.customer_email = i.email
+        )
+      )
+  ), inserted AS (
+    INSERT INTO actions_log (user_email, action_type, parameters)
+    SELECT email, action_type, params FROM allowed
+    RETURNING 1
+  )
+  SELECT CASE WHEN (SELECT count(*) FROM inserted) = 1
+              THEN 'logged'
+              ELSE 'refused: parameters must be a JSON object, and the order must be on this account'
+         END AS result;
+---
+kind: toolset
+name: support-agent
+tools:
+  - get-order-status
+  - find-customer-orders
+  - action-log
