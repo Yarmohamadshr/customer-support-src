@@ -1,0 +1,17 @@
+# MCP Toolbox: PRIVATE app. No [http_service] and no public IPs, so only apps in this
+# Fly organization can reach it, at http://cs-toolbox-shr.internal:5000 (DESIGN §1).
+app = "cs-toolbox-shr"
+primary_region = "iad"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+# Liveness only: is the process listening? Never a database readiness check here, or a
+# database outage would make Fly restart a healthy server in a loop.
+[checks.alive]
+  type = "tcp"
+  port = 5000
+  interval = "15s"
+  timeout = "2s"
+  grace_period = "10s"
