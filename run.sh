@@ -26,11 +26,13 @@ reset() {
     -v ON_ERROR_STOP=1 -v VERBOSITY=terse \
     -v cs_tools_password="$CS_TOOLS_DB_PASSWORD" \
     -v cs_api_password="$CS_API_DB_PASSWORD" \
-    -f db/seed.sql -f db/roles.sql
+    -f db/seed.sql -f db/roles.sql -f db/auth_users.sql
   "$PSQL" "$DATABASE_URL" -X -q -At -c \
     "select 'reset done: ' || (select count(*) from users) || ' users, '
             || (select count(*) from customer_orders) || ' orders, '
-            || (select count(*) from actions_log) || ' actions'"
+            || (select count(*) from actions_log) || ' actions, '
+            || (select count(*) from auth.users where raw_app_meta_data ->> 'seed' = 'true')
+            || ' login accounts'"
   echo "memory: not cleared yet (Mem0 clearing is built in Stage 8)"
 }
 
