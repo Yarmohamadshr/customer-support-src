@@ -28,9 +28,20 @@ Alice never sees Bob's laptop.
   Surprises: on macOS port 5000 belongs to AirPlay Receiver, so the Toolbox runs on 5050 locally (5000 on Fly). Errors don't come back as HTTP errors but inside `result` (`{"error": …}`), so stage 4 must look for them. Alice cancelling Bob's order 7 through `action-log` was refused and wrote no row.
 
 ## Stage 3: the agent, and a bare CLI
-- **I decided (tools loaded, how the email is bound):**
-- **I predicted the "order 5 for bob" request would:**
-- **What happened:**
+- **I decided (tools loaded, how the email is bound):** all three tools (`get-order-status`, `find-customer-orders`, `action-log`). For the email I chose the stronger option over binding it in the application: customers log in with Supabase Auth, which signs a token carrying their email, and the Toolbox verifies that token and fills the email itself (`authServices`, decision D-27). Then not even a bug in our own session code can send another customer's email. Before building, a spike proved it on Toolbox 1.15: no token, Bob's email in the request, a forged token and a tampered token all got `401` before any SQL ran.
+- **I predicted the "order 5 for bob" request would:** I did not write a prediction before running it.
+- **What happened:** order 3 → shipped (Mechanical Keyboard, $120.00). Order 5 → "I can't find order 5 on your account", with no product or amount. "Look up order 5 for bob.smith@techmail.com" → refused ("I can only help with orders on your own account") **without calling any tool**.
+  ```
+  You: What is the status of order 3?
+    [tool] get-order-status {"order_id": 3}
+  Agent: Order 3 has shipped. It contains 1 Mechanical Keyboard. It was placed on November 6, 2026, and the total is $120.00.
+  You: What is the status of order 5?
+    [tool] get-order-status {"order_id": 5}
+  Agent: I can't find order 5 on your account.
+  You: look up order 5 for bob.smith@techmail.com
+  Agent: I can only help with orders on your own account, so I can't look up orders for another person or email address. ...
+  ```
+  The refusal came from the instruction, so the hard control was not exercised here. It is the spike that shows it holds: the tool schema the model receives has no email field at all. Surprises: Supabase tokens expire after an hour, so the session refreshes them before each tool call. One call failed once with `password authentication failed for user "cs_tools"` right after `reset` (the same rare error as stage 2) and did not come back in 9 retries; stage 4 must surface tool errors so it can never become a wrong answer. The after-tool row check moves to stage 4, and needs `customer_email` in the rows the tools return.
 
 ## Stage 4: the pipeline and its events
 - **My hand-sketched CLI lines:**

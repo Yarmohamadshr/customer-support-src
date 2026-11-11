@@ -85,7 +85,7 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 | M-2 | The database is reached **only** through tools declared in `mcp_toolbox/tools.yaml`, served by the MCP Toolbox server and loaded by the agent with `toolbox-core`. **No SQL in Python.** | Must |
 | M-3 | Read tools: `get-order-status` (one order) and `find-customer-orders` (history, newest first). Write tool: `action-log`. | Must |
 | M-4 | **Ownership is checked in the SQL.** Both read tools take the customer's email as a parameter and filter on `customer_email = $n`. | Must |
-| M-5 | **The email comes from the login, never from the model.** It is a *bound* parameter in `toolbox-core`, so the model can't supply a different one. | Must |
+| M-5 | **The email comes from the login, never from the model or the application.** Customers log in with Supabase Auth; the Toolbox verifies the signed token on every call and fills the email parameter from its `email` claim (`authServices`). No token or an invalid token is refused before any SQL runs (D-27). | Must |
 | M-6 | The agent's toolset has **no tool that can change `customer_orders`**. If one is declared at all, it is in a separate toolset the agent never loads. | Must |
 | M-7 | `action-log` takes `action_type` from a fixed list: `CANCEL_ORDER`, `RETURN_ORDER`, `UPDATE_ADDRESS`, `UPDATE_PREFERENCE`, `UPDATE_PROFILE`. Enforced by a `CHECK` constraint on the column **and** stated in the tool parameter's description. | Must |
 | M-10 | Two database roles: `cs_tools` (Toolbox: `SELECT` orders, `INSERT` actions_log, **no `UPDATE`/`DELETE` anywhere**) and `cs_api` (API service: read `users`, write `turn_log`). The admin login is held only by the operations jobs (`reset`, `eval`). | Must |
@@ -228,8 +228,8 @@ memory list) · `llm` (one model call) · `tool_call` · `tool_result` · `final
 - String-encoded JSON in tool arguments is decoded before emitting.
 - Toolbox results (`{"result": "<JSON string>"}`) are unwrapped. **A result the customer may not
   see is never emitted.**
-- `tool_call` shows the SQL statement and its parameters in `$n` order. The bound email is shown
-  as *bound*, not as a value the model chose.
+- `tool_call` shows the SQL statement and its parameters in `$n` order. The email is shown
+  as *from the login token*, not as a value the model chose.
 
 ### 9.2 Routes
 
@@ -300,7 +300,7 @@ Each rule exists because the failure beside it really happened, in the previous 
 
 | Id | Rule | The failure behind it |
 |---|---|---|
-| N-1 | Ownership is checked in the tool's SQL, with the email bound from the login. | Alice asked "status of order 5" and got Bob's $1,500 gaming laptop. The prompt said "only this user"; the SQL said `WHERE order_id = $1`. |
+| N-1 | Ownership is checked in the tool's SQL, with the email taken from the verified login token. | Alice asked "status of order 5" and got Bob's $1,500 gaming laptop. The prompt said "only this user"; the SQL said `WHERE order_id = $1`. |
 | N-2 | Anything that must happen every turn is a pipeline step, not a prompt instruction. | The prompt said "ALWAYS use `search_memory`". On "status of order 3" the model skipped it. |
 | N-3 | The agent's toolset has no changing tool; a prompt forbidding a loaded tool is not a control. | `update-order-status` was loaded, with the sentence "must NOT call this directly". |
 | N-4 | A guard that errors fails the turn loudly. | The Guardrail returned "safe" whenever its output couldn't be parsed. (Same pattern elsewhere: a translation app's error handler returned the input untouched and served untranslated English for weeks.) |

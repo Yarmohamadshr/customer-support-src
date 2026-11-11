@@ -30,7 +30,7 @@
 | D-08 | 11-05 | Frontend on Vercel, one origin via rewrite | Hosting | Accepted |
 | D-09 | 11-04 | CLI is a thin client of `POST /api/chat`, run on Fly | Front ends | Accepted |
 | D-10 | 11-04 | Secrets only in Fly secrets | Security | Accepted |
-| D-11 | 11-04 | Ownership in SQL with a bound email, plus a result check | Security | Accepted |
+| D-11 | 11-04 | Ownership in SQL with a bound email, plus a result check | Security | Superseded by D-27 |
 | D-12 | 11-04 | Two least-privilege database roles | Security | Accepted |
 | D-13 | 11-04 | Public-site gate: access key, rate limit, spend cap | Security | Accepted |
 | D-14 | 11-05 | Identity only from a signed cookie; no `user_id` in bodies | Security | Accepted |
@@ -46,6 +46,7 @@
 | D-24 | 11-04 | Personal data masked in spans before export | State | Accepted |
 | D-25 | 11-04 | Memory holds preferences, not order facts | State | Accepted |
 | D-26 | 11-05 | `/health` is readiness; the platform check is liveness | Operations | Accepted |
+| D-27 | 11-10 | Ownership in SQL with the email from a signed login token, plus a result check | Security | Accepted |
 
 ---
 
@@ -132,7 +133,7 @@
   development needs its own git-ignored `.env`.
 - **Detail.** DESIGN §2.2.
 
-#### D-11 · Ownership in SQL with a bound email, plus a result check · 2026-11-04 · Accepted
+#### D-11 · Ownership in SQL with a bound email, plus a result check · 2026-11-04 · Superseded by D-27
 - **Options.** (a) prompt instruction only · (b) SQL filter with the email bound from the login ·
   (c) (b) plus an after-tool check of every returned row.
 - **Decision.** (c).
@@ -162,6 +163,25 @@
 - **Consequences.** + a body field can name anyone; a signed cookie can't be forged. − a client
   can't impersonate a user for testing; the eval logs in as each test customer.
 - **Detail.** contract §4.1, §7.
+
+#### D-27 · Ownership in SQL with the email from a signed login token, plus a result check · 2026-11-10 · Accepted
+- **Context.** D-11 binds the email in the application (`toolbox-core` `bound_params`). The model
+  can't set it, but the application can: a bug in session handling would send another
+  customer's email, and the Toolbox would accept it.
+- **Options.** (a) D-11 unchanged: the application binds the email · (b) customers log in with
+  Supabase Auth, which signs a token carrying the email; the Toolbox verifies the token
+  (`authServices`, type `generic`) and fills the email parameter from its `email` claim.
+- **Decision.** (b). The after-tool result check from D-11 stays as the second control.
+- **Evidence (spike, 2026-11-10, Toolbox 1.15.0).** No token, an email in the request body, a
+  self-signed forged token and a tampered token were all refused with `401` before any SQL ran.
+  A real Supabase login returned order 3 and an empty result for order 5. The tool schema
+  offered to the model contains no email parameter.
+- **Consequences.** + the email can't be chosen by the model or by the application; only a valid
+  Supabase signature produces it. − one more dependency on the login path (Supabase Auth) ·
+  tokens expire after one hour, so sessions refresh them (`support/auth.py`) · `reset` must
+  also recreate the Supabase Auth accounts (`db/auth_users.sql`) · the result check needs
+  `customer_email` in the rows the tools return; built with the pipeline (stage 4).
+- **Detail.** DESIGN §2.1 · SPEC M-5 · `mcp_toolbox/tools.yaml`.
 
 ### Guards
 

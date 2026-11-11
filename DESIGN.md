@@ -119,10 +119,12 @@ Ownership is enforced by **two independent controls**, both in code.
 
 1. **Query-level filter (primary control).** In `mcp_toolbox/tools.yaml`, `get-order-status`
    executes `… WHERE order_id = $1 AND customer_email = $2`, and `find-customer-orders` executes
-   `… WHERE customer_email = $1`. The email is a **bound parameter**: the pipeline loads the
-   toolset with `bound_params={"customer_email": <session email>}` (`support/tools.py`). The model
-   neither sees nor supplies that parameter. A request for another customer's order returns no
-   rows.
+   `… WHERE customer_email = $1`. The email comes from a **signed login token**: customers log in
+   with Supabase Auth, the pipeline attaches the token to every tool call
+   (`auth_token_getters`, `support/auth.py`), and the Toolbox verifies the signature against
+   Supabase's public key and fills the parameter from the token's `email` claim. Neither the
+   model nor the application supplies that parameter, and a missing or invalid token is refused
+   before any SQL runs. A request for another customer's order returns no rows (D-27).
 2. **Result verification (secondary control).** An ADK `after_tool_callback` checks that every
    returned row's `customer_email` matches the session email. On a mismatch the turn ends with an
    `error` event, and the row is never emitted, logged or passed to the model. This control should
@@ -181,7 +183,7 @@ it.
 
 | Rule (SPEC) | Enforced in | Mechanism | Rationale |
 |---|---|---|---|
-| N-1 Own orders only | **Both** | Bound-email SQL filter; after-tool row verification; the agent's instruction states that only the current customer's orders are visible | The SQL is the control. The instruction makes the reply ("I can't find that order on your account") consistent with it. |
+| N-1 Own orders only | **Both** | Token-verified email in the SQL filter; after-tool row verification; the agent's instruction states that only the current customer's orders are visible | The SQL is the control. The instruction makes the reply ("I can't find that order on your account") consistent with it. |
 | N-2 Mandatory steps are pipeline steps | **Code** | `pipeline.run_turn()` invokes `recall` and `save` directly | Prompt-level "always" instructions are not reliably followed. |
 | N-3 No order-changing tool | **Code** | The toolset contains only the two read tools and `action-log`; `cs_tools` has no `UPDATE`/`DELETE` | A prompt that forbids a loaded tool is not a control. |
 | N-4 A guard failure ends the turn | **Code** | Each guard call is wrapped: a timeout, an unparseable response or a refusal produces an `error` event | A model cannot be relied on to report its own failure. |

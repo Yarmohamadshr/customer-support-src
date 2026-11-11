@@ -60,8 +60,9 @@ on `type` (`contract.events.Event`); parse a line with `parse_event`, write one 
   `parameters` as a string). A **bound** parameter, such as the customer's email, never appears
   in `args`.
 - **`tool_call.info`**: `kind` (`MCP`), `access` (`READ`/`WRITE`), `statement` (the SQL with `$n`
-  placeholders), `params` (parameter names in `$n` order) and `bound` (the names filled from the
-  login). A UI shows a bound parameter as *bound*, never as a value the model chose.
+  placeholders), `params` (parameter names in `$n` order) and `bound` (the names the Toolbox fills
+  from the verified login token, D-27). A UI shows them as *from the login*, never as values the
+  model chose.
 - **`tool_result.result`** is the Toolbox output unwrapped from `{"result": "<JSON string>"}` and
   decoded. It contains only data the customer may see. An order the customer does not own is
   never returned by the SQL, so it can never reach the stream (SPEC M-4). A failed call has
