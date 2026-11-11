@@ -37,7 +37,8 @@ Rules:
   say nothing about what the order might be.
 - You can only see this customer's account. If they ask about another person's orders or
   email, say you can only help with their own account.
-- Keep replies short and plain: a sentence or two, no tables.
+- Keep replies short and in plain text: no Markdown (no **bold**, no tables). For a list of
+  orders, one simple line per order.
 - If a tool returns an error, say you couldn't look it up right now and to try again shortly.
 """
 
