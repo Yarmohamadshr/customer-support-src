@@ -190,19 +190,24 @@ Mem0's, not ours, and is not billed to the Anthropic key.
 ```
 
 A turn that passes every guard produces **exactly** this span tree (names exact, kinds from
-OpenInference):
+OpenInference). The ADK and Anthropic names are the ones their OpenInference instrumentors
+emit, as measured in Phoenix on 2026-11-12 (`openinference-instrumentation-google-adk` 1.1.6,
+`-anthropic` 3.3.5):
 
 ```
 agent.turn                                   CHAIN
 ├─ security.sanitize                         GUARDRAIL
 ├─ security.a2a_judge                        GUARDRAIL
 ├─ guardrail.check                           GUARDRAIL
-│   └─ invoke_agent guardrail_agent          AGENT     (ADK, automatic)
+│   └─ invocation [guardrail] → agent_run [guardrail_agent] …   (ADK, automatic)
 ├─ memory.recall                             RETRIEVER  retrieval.documents.N.document.{content,score}
-├─ invoke_agent <support agent name>         AGENT     (ADK, automatic)
-│   ├─ call_llm                              LLM       (one per model call)
-│   │   └─ execute_tool <tool name>          TOOL      (one per tool call)
-│   └─ call_llm                              LLM
+├─ invocation [customer-support]             CHAIN     (ADK, automatic)
+│   └─ agent_run [support_agent]             AGENT     (ADK, automatic)
+│       ├─ call_llm                          LLM       (ADK: model, token counts)
+│       │   └─ messages.create               LLM       (Anthropic SDK: prompts, outputs, tokens)
+│       ├─ execute_tool <tool name>          TOOL      (one per tool call)
+│       └─ call_llm                          LLM
+│           └─ messages.create               LLM
 ├─ security.a2a_mask                         GUARDRAIL
 └─ memory.save                               TOOL
 ```
@@ -210,9 +215,9 @@ agent.turn                                   CHAIN
 - A **blocked** turn stops at the blocking guard's span.
 - An **error** turn marks the failing span with error status and its exception.
 - Required on every passing turn: `agent.turn`, `security.sanitize`, `security.a2a_judge`,
-  `guardrail.check`, `memory.recall`, `invoke_agent`, `security.a2a_mask`, `memory.save`.
+  `guardrail.check`, `memory.recall`, `agent_run [support_agent]`, `security.a2a_mask`, `memory.save`.
 - **Known trap:** ADK's spans join our `agent.turn` only if its async runner is iterated *inside*
-  that span. If `invoke_agent` appears as its own root, the context didn't carry over.
+  that span. If `invocation [customer-support]` appears as its own root, the context didn't carry over.
 
 ## 9. The contract (summary)
 

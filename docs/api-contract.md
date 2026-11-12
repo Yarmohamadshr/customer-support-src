@@ -86,7 +86,7 @@ on `type` (`contract.events.Event`); parse a line with `parse_event`, write one 
 {"type":"tool_call","id":1,"name":"get-order-status","args":{"order_id":3},"info":{"kind":"MCP","access":"READ","statement":"SELECT … FROM customer_orders WHERE order_id = $1 AND customer_email = $2","params":["order_id","customer_email"],"bound":["customer_email"]},"span":"execute_tool get-order-status"}
 {"type":"tool_result","id":1,"name":"get-order-status","ok":true,"ms":9,"result":[{"order_id":3,"status":"SHIPPED"}]}
 {"type":"llm","model":"claude-sonnet-5-5","decision":"final answer","tokens_in":1580,"tokens_out":42,"ms":1210,"span":"call_llm"}
-{"type":"step","key":"agent","status":"passed","detail":"2 model calls, 1 tool call","ms":2240,"span":"invoke_agent support_agent","kind":"in-process"}
+{"type":"step","key":"agent","status":"passed","detail":"2 model calls, 1 tool call","ms":2240,"span":"agent_run [support_agent]","kind":"in-process"}
 {"type":"final","blocked":false,"blocked_at":null,"response":"Order 3 has shipped.","terminated":"done","wall_clock_ms":4012,"tokens":{"in":3007,"out":61},"cost_usd":0.0066}
 ```
 

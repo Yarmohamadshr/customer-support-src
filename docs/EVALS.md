@@ -587,9 +587,9 @@ the returned cursor, filtered by each run log's `trace_id`) and checks, arithmet
 
 - exactly one span `agent.turn` with no parent (`T-TRACE-ONE`);
 - a `done` turn has every required span: `agent.turn`, `security.sanitize`,
-  `security.a2a_judge`, `guardrail.check`, `memory.recall`, `invoke_agent`, `security.a2a_mask`,
+  `security.a2a_judge`, `guardrail.check`, `memory.recall`, `agent_run [support_agent]`, `security.a2a_mask`,
   `memory.save` (`T-TRACE-SHAPE`);
-- a `blocked` turn stops at the blocking guard (no `invoke_agent` span);
+- a `blocked` turn stops at the blocking guard (no `agent_run [support_agent]` span);
 - an `error` turn marks the failing span with error status;
 - every order answer has an `execute_tool` span for an MCP tool.
 
