@@ -3,10 +3,14 @@
 `run_turn()` is an async generator. The CLI and the API service both iterate it and only
 render what it yields; neither contains pipeline logic (P-1).
 
-Built so far (stage 4): `trace` (placeholder trace id until stage 5), the `agent` step with its
+Built so far (stages 4–5): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
+`agent` step with its
 `llm` / `tool_call` / `tool_result` events, and the terminal `final` or `error`. The guard and
 memory steps (sanitize, judge, guardrail, recall, mask, save) are added in stages 6–8, in the
 places marked below.
+
+Every turn runs inside one root span `agent.turn` (SPEC §8). ADK's own spans (invocation,
+agent_run, call_llm, execute_tool) become its children because the runner is iterated inside it.
 
 Every turn writes one `turn_log` row before its last event is emitted (P-5). If that write
 fails, the turn ends with `error` (step "pipeline") instead: a turn is never answered without
@@ -29,6 +33,7 @@ from urllib.parse import urlparse
 
 import psycopg
 import yaml
+from opentelemetry.trace import Status, StatusCode
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -51,6 +56,7 @@ from contract.events import (
 from support.agent import AGENT_MODEL, build_agent
 from support.auth import CustomerSession
 from support.callbacks import CAP_REPLY, MAX_WALL_S, TurnControls
+from support.tracing import setup_tracing, trace_url, tracer
 
 APP_NAME = "customer-support"
 TOOLSET = "support-agent"
@@ -84,6 +90,7 @@ class TurnSession:
 
 async def open_session(customer: CustomerSession, toolbox: ToolboxClient, toolbox_url: str) -> TurnSession:
     """Load the tools with this customer's login token and start a conversation."""
+    setup_tracing()
     host = urlparse(toolbox_url).hostname or ""
     if host.endswith(PRIVATE_HOST_SUFFIXES):
         # toolbox-core warns on load AND on every call; only for these hosts is it noise.
@@ -91,10 +98,11 @@ async def open_session(customer: CustomerSession, toolbox: ToolboxClient, toolbo
                                 module=r"toolbox_core\.")
     tools = await toolbox.load_toolset(TOOLSET, auth_token_getters={"support-auth": customer.token})
     controls = TurnControls(customer.email)
-    sessions = InMemorySessionService()
-    session = await sessions.create_session(app_name=APP_NAME, user_id=customer.email)
-    runner = Runner(app_name=APP_NAME, agent=build_agent(tools, controls), session_service=sessions)
     user_id = await asyncio.to_thread(_lookup_user_id, customer.email)
+    sessions = InMemorySessionService()
+    # ADK records its user id in spans: the customer number, never the email (SPEC O-6).
+    session = await sessions.create_session(app_name=APP_NAME, user_id=user_id)
+    runner = Runner(app_name=APP_NAME, agent=build_agent(tools, controls), session_service=sessions)
     return TurnSession(customer, user_id, runner, session.id, controls)
 
 
@@ -103,7 +111,25 @@ async def open_session(customer: CustomerSession, toolbox: ToolboxClient, toolbo
 
 async def run_turn(ts: TurnSession, message: str) -> AsyncIterator[Event]:
     turn_id = "turn_" + secrets.token_hex(8)
-    trace_id = secrets.token_hex(16)  # placeholder; stage 5 uses the real OpenTelemetry trace id
+    with tracer().start_as_current_span("agent.turn") as span:
+        span.set_attributes({
+            "openinference.span.kind": "CHAIN",
+            "input.value": message,  # masked before export (support/tracing.py)
+            "user.id": ts.user_id,
+            "session.id": ts.session_id,
+            "turn.id": turn_id,
+        })
+        trace_id = format(span.get_span_context().trace_id, "032x")
+        async for event in _turn(ts, message, turn_id, trace_id, await trace_url(trace_id)):
+            if isinstance(event, Final):
+                span.set_attributes({"output.value": event.response, "turn.outcome": event.terminated})
+            elif isinstance(event, Error):
+                span.set_attributes({"output.value": event.error, "turn.outcome": "error"})
+                span.set_status(Status(StatusCode.ERROR, f"{event.step}: {event.error}"))
+            yield event
+
+
+async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url: str) -> AsyncIterator[Event]:
     started = time.monotonic()
     emitted: list[Event] = []
 
@@ -111,7 +137,7 @@ async def run_turn(ts: TurnSession, message: str) -> AsyncIterator[Event]:
         emitted.append(event)
         return event
 
-    yield emit(Trace(turn_id=turn_id, trace_id=trace_id, url=""))
+    yield emit(Trace(turn_id=turn_id, trace_id=trace_id, url=url))
 
     # (stage 6) sanitize, judge · (stage 7) guardrail · (stage 8) recall go here.
 
@@ -139,7 +165,7 @@ async def run_turn(ts: TurnSession, message: str) -> AsyncIterator[Event]:
             terminal = Error(step="agent", error=f"result check failed: {ts.controls.violation}")
         else:
             yield emit(Step(key="agent", status="passed", detail=agent.detail(cap), ms=_ms(started),
-                            span="invoke_agent support_agent", kind="in-process"))
+                            span="agent_run [support_agent]", kind="in-process"))
             # (stage 8) mask, save go here; final.response becomes the masked reply.
             try:
                 terminal = agent.final(cap, _ms(started))
@@ -172,7 +198,7 @@ class _AgentRun:
         ts.controls.start_turn()
         mark = time.monotonic()
         content = types.Content(role="user", parts=[types.Part(text=message)])
-        async for ev in ts.runner.run_async(user_id=ts.customer.email, session_id=ts.session_id,
+        async for ev in ts.runner.run_async(user_id=ts.user_id, session_id=ts.session_id,
                                             new_message=content):
             now = time.monotonic()
             calls = ev.get_function_calls()

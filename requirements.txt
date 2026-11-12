@@ -6,5 +6,11 @@ anthropic==2.8.0          # Claude models, used by the agent
 toolbox-core==1.4.0       # loads the MCP Toolbox tools; sends the login token with each call
 httpx==0.28.1             # Supabase Auth login (POST /auth/v1/token)
 psycopg[binary]==3.3.8    # Postgres driver for the reset/eval jobs and turn_log
+opentelemetry-exporter-otlp-proto-http==1.45.2   # sends spans to Phoenix Cloud (OTLP over HTTPS)
+openinference-instrumentation-google-adk==1.1.6  # ADK spans (agent, model and tool calls) in OpenInference form
+openinference-instrumentation-anthropic==3.3.5   # Claude call spans: prompts, outputs, token counts
+opentelemetry-api==1.45.2                 # imported directly by support/tracing.py
+opentelemetry-sdk==1.45.2
+PyYAML==6.0.3             # reads mcp_toolbox/tools.yaml for the tool_call event's SQL
 pydantic==2.14.3          # API contract models (contract/)
 pytest==9.0.1             # tests
