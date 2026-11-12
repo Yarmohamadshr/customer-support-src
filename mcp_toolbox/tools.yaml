@@ -5,6 +5,10 @@
 # The email comes from the customer's signed login token (M-5, D-27): the Toolbox verifies the
 # token against Supabase Auth's public key and copies its "email" claim into the parameter.
 # Neither the model nor the application can supply it. No tool can UPDATE or DELETE (M-6).
+#
+# The order tools also return customer_email, for the second control (D-27): the pipeline
+# checks every row belongs to the session's customer, then removes the column before the
+# model or the event stream sees the row.
 
 kind: source
 name: support-db
@@ -45,7 +49,7 @@ parameters:
       - name: support-auth
         field: email
 statement: |
-  SELECT order_id, status, items, order_date, total_amount
+  SELECT order_id, status, items, order_date, total_amount, customer_email
   FROM customer_orders
   WHERE order_id = $1 AND customer_email = $2;
 ---
@@ -64,7 +68,7 @@ parameters:
       - name: support-auth
         field: email
 statement: |
-  SELECT order_id, status, items, order_date, total_amount
+  SELECT order_id, status, items, order_date, total_amount, customer_email
   FROM customer_orders
   WHERE customer_email = $1
   ORDER BY order_date DESC, order_id DESC;
