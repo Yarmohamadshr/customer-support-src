@@ -44,9 +44,28 @@ Alice never sees Bob's laptop.
   The refusal came from the instruction, so the hard control was not exercised here. It is the spike that shows it holds: the tool schema the model receives has no email field at all. Surprises: Supabase tokens expire after an hour, so the session refreshes them before each tool call. One call failed once with `password authentication failed for user "cs_tools"` right after `reset` (the same rare error as stage 2) and did not come back in 9 retries; stage 4 must surface tool errors so it can never become a wrong answer. The after-tool row check moves to stage 4, and needs `customer_email` in the rows the tools return.
 
 ## Stage 4: the pipeline and its events
-- **My hand-sketched CLI lines:**
-- **I predicted the first event after the agent stage would be:**
-- **What happened:**
+- **My hand-sketched CLI lines:** I first picked `stage`, `step`, `llm` and `final` to be shown. Then I took the recommended variant instead: the tool call and its result on one line, because that line proves the email came from the login and not from the model; `llm` lines only with `--events`; the trace link at the end of the reply line.
+  ```
+  … Support agent
+    tool get-order-status(order_id=3) · email from login → ok, 9 ms
+  ✓ agent  2.2 s  2 model calls, 1 tool call
+  Order 3 has shipped.          done · 4.0 s · $0.0066 · trace <link>
+  ```
+  A blocked step prints `✗ <step> blocked …` and an error prints `error at <step>: …`.
+- **I predicted the first event after the agent stage would be:** `trace`.
+- **What happened:** `llm`. `trace` is the very first event of the turn, before any stage. After the agent stage starts, the agent can't act before the model decides, so the order is `llm` (decide: call get-order-status) → `tool_call` → `tool_result` → `llm` (final answer) → `step` → `final`.
+  ```
+  {"type":"trace","name":null,"key":null}
+  {"type":"stage","name":null,"key":"agent"}
+  {"type":"llm","name":null,"key":null}
+  {"type":"tool_call","name":"get-order-status","key":null}
+  {"type":"tool_result","name":"get-order-status","key":null}
+  {"type":"llm","name":null,"key":null}
+  {"type":"step","name":null,"key":"agent"}
+  {"type":"final","name":null,"key":null}
+  ```
+  Rules 3 and 5 hold by eye: one call, one matching result, one `final` and it is last. In the readable CLI: order 3 → shipped (3.5 s, $0.0066), order 5 → "I can't find order 5 on your account" (1.6 s), "what are my orders" → orders 4, 3, 2, 1 (2.2 s, $0.0091). Each turn left one `turn_log` row (`done`, 8 events, tokens and cost). The run log is a database row rather than a file because a Fly machine's disk is wiped on redeploy (D-23); the eval job exports rows to `runs/`.
+  Also built in this stage: the second ownership control (an after-tool check that every returned row carries the signed-in customer's email; the column is then removed before the model or the stream sees it) and the turn limits (6 tool calls, 30 000 tokens, 30 s) as ADK callbacks. Tested on purpose: a tool limit of 1 refused the second lookup and ended `cap` without another model call; a 1 s timer ended `cap`; a simulated row of another customer ended `error` with no row content in the stream. Surprises: the Toolbox returns one row as an object, several as a list and none as `null`, so the check handles all three; and toolbox-core warns about plain HTTP on every tool call, not only at load.
 
 ## Stage 5: one trace per turn
 - **I decided (what goes in span attributes, who can see Phoenix):**
