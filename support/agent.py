@@ -14,6 +14,8 @@ from typing import Any
 from google.adk.agents import LlmAgent
 from google.adk.models.anthropic_llm import AnthropicLlm
 
+from support.callbacks import TurnControls
+
 AGENT_MODEL = "claude-sonnet-5-5"
 # A support reply is a few sentences; a low cap also stops a runaway answer early.
 AGENT_MAX_TOKENS = 1024
@@ -43,11 +45,16 @@ Rules:
 """
 
 
-def build_agent(tools: Sequence[Any]) -> LlmAgent:
-    """Return the agent for one session. `tools` are toolbox-core tools loaded at login."""
+def build_agent(tools: Sequence[Any], controls: TurnControls) -> LlmAgent:
+    """Return the agent for one session.
+
+    `tools` are toolbox-core tools loaded at login; `controls` holds the result check and the
+    turn budgets (support/callbacks.py), wired in as ADK callbacks.
+    """
     return LlmAgent(
         name="support_agent",
         model=AnthropicLlm(model=AGENT_MODEL, max_tokens=AGENT_MAX_TOKENS),
         instruction=INSTRUCTION,
         tools=list(tools),
+        **controls.as_agent_kwargs(),
     )

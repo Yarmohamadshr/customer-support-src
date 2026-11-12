@@ -19,6 +19,7 @@ from google.genai import types
 from toolbox_core import ToolboxClient
 
 from support.agent import build_agent
+from support.callbacks import TurnControls
 from support.auth import CustomerSession, LoginFailed, login
 
 APP_NAME = "customer-support"
@@ -44,9 +45,10 @@ async def chat(customer: CustomerSession) -> None:
         tools = await toolbox.load_toolset(
             "support-agent", auth_token_getters={"support-auth": customer.token}
         )
+        controls = TurnControls(customer.email)
         sessions = InMemorySessionService()
         session = await sessions.create_session(app_name=APP_NAME, user_id=customer.email)
-        runner = Runner(app_name=APP_NAME, agent=build_agent(tools), session_service=sessions)
+        runner = Runner(app_name=APP_NAME, agent=build_agent(tools, controls), session_service=sessions)
 
         print(f"\nSigned in as {customer.full_name or customer.email}. Type 'quit' to leave.\n")
         while True:
@@ -59,6 +61,7 @@ async def chat(customer: CustomerSession) -> None:
                 continue
             if text.lower() in QUIT_WORDS:
                 return
+            controls.start_turn()
             message = types.Content(role="user", parts=[types.Part(text=text)])
             async for event in runner.run_async(
                 user_id=customer.email, session_id=session.id, new_message=message
