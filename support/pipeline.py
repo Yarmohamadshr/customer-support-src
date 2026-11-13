@@ -189,6 +189,7 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
 
     if terminal is None:
         yield emit(Stage(key="agent", label="Support agent"))
+        agent_began = time.monotonic()  # the step shows the agent's own time; final shows the turn's
         cap: str | None = None
         try:
             async with asyncio.timeout(MAX_WALL_S):
@@ -209,7 +210,7 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
                 # Second ownership control fired: the row was never passed on (D-27).
                 terminal = Error(step="agent", error=f"result check failed: {ts.controls.violation}")
             else:
-                yield emit(Step(key="agent", status="passed", detail=agent.detail(cap), ms=_ms(started),
+                yield emit(Step(key="agent", status="passed", detail=agent.detail(cap), ms=_ms(agent_began),
                                 span="agent_run [support_agent]", kind="in-process"))
                 # (stage 8) mask, save go here; final.response becomes the masked reply.
                 try:

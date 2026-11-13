@@ -148,7 +148,11 @@ def main() -> None:
     if customer is None:
         print("Too many failed attempts.", file=sys.stderr)
         sys.exit(1)
-    asyncio.run(chat(customer, args.events))
+    try:
+        asyncio.run(chat(customer, args.events))
+    except KeyboardInterrupt:  # a second Ctrl-C during shutdown: leave quietly, no traceback
+        print(file=sys.stderr)
+        sys.exit(130)
 
 
 if __name__ == "__main__":
