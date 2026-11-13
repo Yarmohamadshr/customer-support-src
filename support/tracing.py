@@ -37,13 +37,14 @@ _provider: TracerProvider | None = None
 _project_id: str | None = None
 
 
-def setup_tracing() -> TracerProvider:
+def setup_tracing(service: str = "cs-api") -> TracerProvider:
+    """`service` names the process in Phoenix (cs-api, cs-judge, cs-masker)."""
     global _provider
     if _provider is not None:
         return _provider
     endpoint, key = _phoenix()
     provider = TracerProvider(resource=Resource.create({
-        "service.name": "cs-api",
+        "service.name": service,
         "openinference.project.name": PROJECT,  # which Phoenix project the spans belong to
     }))
     if endpoint and key:

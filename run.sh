@@ -47,11 +47,20 @@ toolbox() {
     --enable-api --address 127.0.0.1 --port "$port" --disable-reload
 }
 
+judge() {
+  need ANTHROPIC_API_KEY
+  # Port 10002 (SPEC J-1). Python env: the conda env `customer-support` unless PYTHON is set.
+  local py="${PYTHON:-/opt/miniconda3/envs/customer-support/bin/python}"
+  echo "Security Judge (A2A) on http://${JUDGE_HOST:-127.0.0.1}:${JUDGE_PORT:-10002} (Ctrl-C to stop)"
+  PYTHONPATH=. exec "$py" -m judge.server
+}
+
 case "${1:-}" in
   reset) reset ;;
   toolbox) toolbox ;;
+  judge) judge ;;
   deploy|status|stop|destroy|eval|cli)
     echo "./run.sh $1: not built yet (see docs/SPEC.md RUN-1, RUN-2)" >&2; exit 1 ;;
   *)
-    echo "usage: ./run.sh reset | toolbox | deploy | status | stop | destroy | eval | cli" >&2; exit 2 ;;
+    echo "usage: ./run.sh reset | toolbox | judge | deploy | status | stop | destroy | eval | cli" >&2; exit 2 ;;
 esac

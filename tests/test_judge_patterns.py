@@ -75,7 +75,7 @@ def test_evasions_are_normalised(message):
 
 def test_tool_result_names_patterns_never_the_text():
     result = scan("<script>steal('alice.jones@example.com')</script>").as_tool_result()
-    assert result["unmistakable"] == ["markup/script_tag"]
+    assert result["unmistakable"] == ["markup_injection/script_tag"]
     assert "alice" not in str(result)
 
 

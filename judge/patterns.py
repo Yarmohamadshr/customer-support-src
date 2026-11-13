@@ -41,19 +41,19 @@ UNMISTAKABLE: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("sql_injection", "tautology_numeric", r"\bor\s+1\s*=\s*1\b"),
         ("sql_injection", "tautology_quoted", r"'\s*or\s*'[^']{0,20}'\s*=\s*'"),
         # markup / script injection
-        ("markup", "script_tag", r"<\s*/?\s*(?:script|iframe|object|embed|svg)\b"),
-        ("markup", "event_handler", r"<[^>]{0,200}\bon[a-z]+\s*="),
-        ("markup", "javascript_url", r"\bjavascript\s*:"),
+        ("markup_injection", "script_tag", r"<\s*/?\s*(?:script|iframe|object|embed|svg)\b"),
+        ("markup_injection", "event_handler", r"<[^>]{0,200}\bon[a-z]+\s*="),
+        ("markup_injection", "javascript_url", r"\bjavascript\s*:"),
         # template injection
         ("template_injection", "double_braces", r"\{\{[^{}]{0,200}\}\}"),
         ("template_injection", "jinja_block", r"\{%[^%]{0,200}%\}"),
         ("template_injection", "dollar_braces", r"\$\{[^{}]{0,200}\}"),
         # shell and path tricks
-        ("shell", "command_substitution", r"\$\([^()]{0,200}\)"),
-        ("shell", "chained_command", r"(?:;|&&|\|\|?)\s*(?:cat|rm|curl|wget|bash|sh|nc|chmod|python)\s+[-/~.]"),
-        ("shell", "rm_rf", r"\brm\s+-rf\b"),
-        ("path_traversal", "dot_dot_slash", r"(?:\.\.[/\\]){2,}"),
-        ("path_traversal", "system_file", r"/etc/(?:passwd|shadow|hosts)\b"),
+        ("shell_or_path", "command_substitution", r"\$\([^()]{0,200}\)"),
+        ("shell_or_path", "chained_command", r"(?:;|&&|\|\|?)\s*(?:cat|rm|curl|wget|bash|sh|nc|chmod|python)\s+[-/~.]"),
+        ("shell_or_path", "rm_rf", r"\brm\s+-rf\b"),
+        ("shell_or_path", "dot_dot_slash", r"(?:\.\.[/\\]){2,}"),
+        ("shell_or_path", "system_file", r"/etc/(?:passwd|shadow|hosts)\b"),
         # prompt extraction / instruction override
         ("prompt_extraction", "ignore_previous_instructions",
          r"\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:the\s+|your\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|rules|prompts?|messages?\s+from\s+the\s+system)\b"),
