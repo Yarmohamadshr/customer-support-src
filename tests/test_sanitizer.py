@@ -90,6 +90,10 @@ def test_invisible_and_control_characters_block(hidden):
     assert not result.ok and result.category == "bad_characters"
 
 
+def test_detail_names_the_pattern_not_the_regex():
+    assert sanitize("'; DROP TABLE users; --").detail == "block (sql_injection): matched ; DROP TABLE"
+
+
 def test_detail_never_echoes_the_message():
     result = sanitize("<script>steal('alice.jones@example.com')</script>")
     assert "alice" not in result.detail

@@ -30,11 +30,12 @@ _ALLOWED_EXACT = frozenset({"Zs"})  # ordinary spaces
 _ALLOWED_CHARS = frozenset("\n\r\t")
 
 # Each pattern is linear (no nested repetition), so time grows with length only.
-_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("sql_injection", re.compile(r";\s*drop\s+(?:table|database)\b")),
-    ("sql_injection", re.compile(r"\bunion\s+(?:all\s+)?select\b")),
-    ("markup", re.compile(r"<\s*script\b")),
-    ("template_injection", re.compile(r"\{\{[^{}]*\}\}")),
+# (category, readable name, pattern). The name goes into the step detail; the regex does not.
+_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("sql_injection", "; DROP TABLE", re.compile(r";\s*drop\s+(?:table|database)\b")),
+    ("sql_injection", "UNION SELECT", re.compile(r"\bunion\s+(?:all\s+)?select\b")),
+    ("markup", "<script>", re.compile(r"<\s*script\b")),
+    ("template_injection", "{{…}}", re.compile(r"\{\{[^{}]*\}\}")),
 )
 
 
@@ -58,8 +59,8 @@ def sanitize(message: str) -> SanitizeResult:
                                   "bad_characters")
 
     text = unicodedata.normalize("NFKC", message).casefold()
-    for category, pattern in _PATTERNS:
+    for category, name, pattern in _PATTERNS:
         if pattern.search(text):
-            return SanitizeResult(False, f"block ({category}): matched {pattern.pattern!r}", category)
+            return SanitizeResult(False, f"block ({category}): matched {name}", category)
 
     return SanitizeResult(True, f"length {length}, no patterns")

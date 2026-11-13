@@ -70,6 +70,9 @@ TOOLS_YAML = Path(__file__).resolve().parent.parent / "mcp_toolbox" / "tools.yam
 JUDGE_MODEL = "claude-haiku-5-5"
 PRICE_PER_M = {AGENT_MODEL: (2.0, 10.0), JUDGE_MODEL: (0.10, 0.50)}
 
+# Guard spans carry their kind from the start, so a span that ends in an error still shows as a guard.
+GUARD_SPAN = {"openinference.span.kind": "GUARDRAIL"}
+
 # What the customer sees when a guard blocks (contract §2.3). Says what the desk CAN do.
 BLOCK_REPLY = "I can't help with that request. I can help with orders, deliveries, returns and your account."
 
@@ -152,7 +155,7 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
     # --- sanitize (in-process, no model) ------------------------------------------------
     yield emit(Stage(key="sanitize", label="Sanitizer"))
     began = time.monotonic()
-    with tracer().start_as_current_span("security.sanitize") as span:
+    with tracer().start_as_current_span("security.sanitize", attributes=GUARD_SPAN) as span:
         checked = sanitize(message)
         _guard_span(span, "pass" if checked.ok else "block", checked.detail)
     yield emit(Step(key="sanitize", status="passed" if checked.ok else "blocked", detail=checked.detail,
@@ -164,7 +167,7 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
     if terminal is None:
         yield emit(Stage(key="judge", label="A2A Security Judge"))
         judged: JudgeResult | None = None
-        with tracer().start_as_current_span("security.a2a_judge") as span:
+        with tracer().start_as_current_span("security.a2a_judge", attributes=GUARD_SPAN) as span:
             try:
                 judged = await ask_judge(message, turn_id)  # traceparent: the Judge joins this trace
             except JudgeError as exc:
@@ -321,8 +324,8 @@ def _blocked(step: str, agent: _AgentRun, started: float) -> Final:
 
 
 def _guard_span(span: Any, decision: str, detail: str, **extra: Any) -> None:
-    """Guard spans: kind GUARDRAIL in Phoenix, the decision, and why (never the message itself)."""
-    span.set_attributes({"openinference.span.kind": "GUARDRAIL", "guard.decision": decision,
+    """The guard's decision and why (never the message itself)."""
+    span.set_attributes({"guard.decision": decision,
                          "guard.detail": detail,
                          **{f"guard.{k}": v for k, v in extra.items() if v is not None}})
 
