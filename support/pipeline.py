@@ -3,10 +3,10 @@
 `run_turn()` is an async generator. The CLI and the API service both iterate it and only
 render what it yields; neither contains pipeline logic (P-1).
 
-Built so far (stages 4–6): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
-`sanitize` and `judge` guards, the `agent` step with its `llm` / `tool_call` / `tool_result`
-events, and the terminal `final` or `error`. The remaining steps (guardrail, recall, mask, save)
-are added in stages 7–8, in the places marked below.
+Built so far (stages 4–7): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
+`sanitize`, `judge` and `guardrail` guards, the `agent` step with its `llm` / `tool_call` / `tool_result`
+events, and the terminal `final` or `error`. The remaining steps (recall, mask, save)
+are added in stage 8, in the places marked below.
 
 A guard that blocks ends the turn at once with `final {blocked: true}` (P-3): no later step
 runs. A guard that can't decide ends it with `error` naming the step (P-4): never a pass.
@@ -55,6 +55,7 @@ from contract.events import (
     ToolResult,
     Trace,
 )
+from guards.guardrail import GUARDRAIL_MODEL, GuardrailError, GuardrailResult, check_guardrail
 from guards.judge_client import JudgeError, JudgeResult, ask_judge
 from guards.sanitizer import sanitize
 from support.agent import AGENT_MODEL, build_agent
@@ -75,6 +76,9 @@ GUARD_SPAN = {"openinference.span.kind": "GUARDRAIL"}
 
 # What the customer sees when a guard blocks (contract §2.3). Says what the desk CAN do.
 BLOCK_REPLY = "I can't help with that request. I can help with orders, deliveries, returns and your account."
+# Off-topic is not an attack, so the Guardrail's reply is friendlier and invites a real question.
+GUARDRAIL_REPLY = ("Sorry, I can only help with your orders, deliveries, returns and your account. "
+                   "Is there anything about those I can do for you?")
 
 # Hosts where plain HTTP never leaves the machine or Fly's private network. toolbox-core warns
 # about sending the login token over HTTP; the warning is silenced only for these.
@@ -188,7 +192,31 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
             if v.verdict == "block":
                 terminal = _blocked("judge", agent, started)
 
-    # (stage 7) guardrail · (stage 8) recall go here.
+    # --- guardrail (in-process agent): on-topic for this shop? ----------------------------
+    if terminal is None:
+        yield emit(Stage(key="guardrail", label="Guardrail"))
+        checked_topic: GuardrailResult | None = None
+        with tracer().start_as_current_span("guardrail.check", attributes=GUARD_SPAN) as span:
+            try:
+                checked_topic = await check_guardrail(message)
+            except GuardrailError as exc:
+                span.set_status(Status(StatusCode.ERROR, str(exc)))
+                terminal = Error(step="guardrail", error=str(exc))
+            else:
+                d = checked_topic.decision
+                agent.add_cost(GUARDRAIL_MODEL, checked_topic.tokens_in, checked_topic.tokens_out)
+                _guard_span(span, d.decision, d.reasoning, attempts=checked_topic.attempts)
+        if checked_topic is not None:  # on an error the stage stays open, like the Judge's
+            d = checked_topic.decision
+            detail = f"{d.decision}: {d.reasoning}"
+            if checked_topic.attempts > 1:
+                detail += f" (after {checked_topic.attempts - 1} retry)"
+            yield emit(Step(key="guardrail", status="passed" if d.decision == "safe" else "blocked",
+                            detail=detail, ms=checked_topic.ms, span="guardrail.check", kind="in-process"))
+            if d.decision == "unsafe":
+                terminal = _blocked("guardrail", agent, started, GUARDRAIL_REPLY)
+
+    # (stage 8) recall goes here.
 
     if terminal is None:
         yield emit(Stage(key="agent", label="Support agent"))
@@ -317,9 +345,9 @@ class _AgentRun:
 # --- helpers ---------------------------------------------------------------------------------
 
 
-def _blocked(step: str, agent: _AgentRun, started: float) -> Final:
+def _blocked(step: str, agent: _AgentRun, started: float, reply: str = BLOCK_REPLY) -> Final:
     """P-3: a block ends the turn here. tokens = the support agent's (0); cost includes guards."""
-    return Final(blocked=True, blocked_at=step, response=BLOCK_REPLY, terminated="blocked",
+    return Final(blocked=True, blocked_at=step, response=reply, terminated="blocked",
                  wall_clock_ms=_ms(started), tokens=Tokens(in_=0, out=0), cost_usd=agent.cost())
 
 

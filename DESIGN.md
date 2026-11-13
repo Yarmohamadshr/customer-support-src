@@ -188,7 +188,7 @@ it.
 | N-3 No order-changing tool | **Code** | The toolset contains only the two read tools and `action-log`; `cs_tools` has no `UPDATE`/`DELETE` | A prompt that forbids a loaded tool is not a control. |
 | N-4 A guard failure ends the turn | **Code** | Each guard call is wrapped: a timeout, an unparseable response or a refusal produces an `error` event | A model cannot be relied on to report its own failure. |
 | N-5 Persist only customer input | **Code** | `memory.save` receives the customer's message, never the reply | Persisting model output lets earlier mistakes influence later turns. |
-| N-6 Product-specific Guardrail scope | **Prompt** | `support/guardrail.py` instruction with examples from this shop | Scope is a judgement; no fixed list covers every phrasing. |
+| N-6 Product-specific Guardrail scope | **Prompt** | `guards/guardrail.py` instruction with examples from this shop | Scope is a judgement; no fixed list covers every phrasing. |
 | N-7 Oversized memories rejected | **Code** | `memory.recall` drops results over `T-MEM-MAXCHARS` or under `T-MEM-MINSCORE` | A deterministic size and score filter. |
 | N-8 Guards change only their target | **Code** | The Masker replaces regex matches only; a test asserts that the text outside matches is byte-identical | A model-based masker may rewrite unrelated text. |
 | N-9 Explicit verdicts | **Code** | Judge and Guardrail responses are validated against a schema; anything else is an error | An echoed input must never be read as approval. |
