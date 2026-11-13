@@ -223,7 +223,10 @@ class _AgentRun:
                 if our_id is None:  # no matching call seen: still report it, never drop it
                     our_id = self._next_id
                     self._next_id += 1
-                result = _tool_result(our_id, name, resp.response or {}, _ms(began, now))
+                # The tool's own run time, measured in the callbacks; the event clock only as a
+                # fallback (it also counts ADK's overhead between the call and its result).
+                ms = ts.controls.tool_ms.get(resp.id or "", _ms(began, now))
+                result = _tool_result(our_id, name, resp.response or {}, ms)
                 self.results.append(result)
                 yield result
             if ev.is_final_response() and ev.content and ev.content.parts:

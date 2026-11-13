@@ -11,6 +11,11 @@ Two jobs, both in code rather than in the prompt:
    `MAX_WALL_S` seconds per turn. Once a limit is hit, no further tool or model call runs;
    the pipeline ends the turn with `terminated: "cap"`.
 
+3. Tool timing. The stopwatch starts in `before_tool` and stops in `after_tool`, keyed by ADK's
+   function call id, so `tool_result.ms` is the tool's own run time. Timing from the event
+   stream instead counted ADK's overhead too (1,509 ms shown for a 283 ms tool span).
+   A call refused in `before_tool` never ran: 0 ms.
+
 One `TurnControls` belongs to one customer session; `start_turn()` resets it for each message.
 """
 
@@ -18,7 +23,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from google.adk.agents.callback_context import CallbackContext
@@ -58,8 +63,12 @@ class TurnControls:
     deadline: float = 0.0
     cap: CapReason | None = None
     violation: str | None = None
+    tool_ms: dict[str, int] = field(default_factory=dict)  # function call id → run time
+    _tool_started: dict[str, float] = field(default_factory=dict)
 
     def start_turn(self) -> None:
+        self.tool_ms = {}
+        self._tool_started = {}
         self.tool_calls = 0
         self.tokens = 0
         self.deadline = time.monotonic() + MAX_WALL_S
@@ -96,13 +105,17 @@ class TurnControls:
 
     def before_tool(self, tool: BaseTool, args: dict[str, Any], tool_context: ToolContext) -> dict | None:
         """Count the call; refuse it (the tool does not run) once a limit is reached."""
+        call_id = _call_id(tool_context)
         self._check_wall()
         if self.stopped:
+            self.tool_ms[call_id] = 0
             return {"error": "stopped: turn limit reached"}
         self.tool_calls += 1
         if self.tool_calls > MAX_TOOL_CALLS:
             self.cap = "tools"
+            self.tool_ms[call_id] = 0
             return {"error": "stopped: tool call limit reached"}
+        self._tool_started[call_id] = time.monotonic()
         return None
 
     def after_tool(
@@ -113,6 +126,9 @@ class TurnControls:
         ADK also runs this after a refusal from before_tool or on_tool_error; those are dicts
         we made ourselves and pass through unchanged.
         """
+        began = self._tool_started.pop(_call_id(tool_context), None)
+        if began is not None:  # stop the stopwatch first, before our own checking work
+            self.tool_ms[_call_id(tool_context)] = max(0, round((time.monotonic() - began) * 1000))
         if isinstance(tool_response, dict):
             return None
         if tool.name not in ORDER_TOOLS:
@@ -142,6 +158,10 @@ class TurnControls:
             "after_tool_callback": self.after_tool,
             "on_tool_error_callback": self.on_tool_error,
         }
+
+
+def _call_id(tool_context: ToolContext | None) -> str:
+    return getattr(tool_context, "function_call_id", None) or ""
 
 
 def check_rows(raw: str, customer_email: str) -> Any:

@@ -105,3 +105,36 @@ def test_start_turn_resets():
     c.cap, c.violation, c.tool_calls = "tools", "x", 7
     c.start_turn()
     assert (c.cap, c.violation, c.tool_calls) == (None, None, 0)
+
+
+# --- tool timing (measured in the callbacks, not from the event stream) -------------------
+
+def ctx(call_id: str) -> SimpleNamespace:
+    return SimpleNamespace(function_call_id=call_id)
+
+
+def test_tool_time_is_measured_between_before_and_after_tool(monkeypatch):
+    c = TurnControls(ALICE)
+    c.start_turn()
+    clock = iter([0.0, 10.0, 10.283])  # start_turn already ran; wall check, start, stop
+    monkeypatch.setattr(callbacks.time, "monotonic", lambda: next(clock))
+    assert c.before_tool(tool("action-log"), {}, ctx("adk-1")) is None
+    c.after_tool(tool("action-log"), {}, ctx("adk-1"), '"logged"')
+    assert c.tool_ms == {"adk-1": 283}
+
+
+def test_refused_tool_call_counts_zero_ms():
+    c = TurnControls(ALICE)
+    c.start_turn()
+    c.cap = "tools"
+    assert c.before_tool(tool("get-order-status"), {}, ctx("adk-2")) is not None
+    c.after_tool(tool("get-order-status"), {}, ctx("adk-2"), {"error": "x"})
+    assert c.tool_ms == {"adk-2": 0}
+
+
+def test_start_turn_clears_tool_times():
+    c = TurnControls(ALICE)
+    c.start_turn()
+    c.tool_ms["old"] = 5
+    c.start_turn()
+    assert c.tool_ms == {}
