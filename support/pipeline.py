@@ -3,11 +3,13 @@
 `run_turn()` is an async generator. The CLI and the API service both iterate it and only
 render what it yields; neither contains pipeline logic (P-1).
 
-Built so far (stages 4–5): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
-`agent` step with its
-`llm` / `tool_call` / `tool_result` events, and the terminal `final` or `error`. The guard and
-memory steps (sanitize, judge, guardrail, recall, mask, save) are added in stages 6–8, in the
-places marked below.
+Built so far (stages 4–6): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
+`sanitize` and `judge` guards, the `agent` step with its `llm` / `tool_call` / `tool_result`
+events, and the terminal `final` or `error`. The remaining steps (guardrail, recall, mask, save)
+are added in stages 7–8, in the places marked below.
+
+A guard that blocks ends the turn at once with `final {blocked: true}` (P-3): no later step
+runs. A guard that can't decide ends it with `error` naming the step (P-4): never a pass.
 
 Every turn runs inside one root span `agent.turn` (SPEC §8). ADK's own spans (invocation,
 agent_run, call_llm, execute_tool) become its children because the runner is iterated inside it.
@@ -53,6 +55,8 @@ from contract.events import (
     ToolResult,
     Trace,
 )
+from guards.judge_client import JudgeError, JudgeResult, ask_judge
+from guards.sanitizer import sanitize
 from support.agent import AGENT_MODEL, build_agent
 from support.auth import CustomerSession
 from support.callbacks import CAP_REPLY, MAX_WALL_S, TurnControls
@@ -62,8 +66,12 @@ APP_NAME = "customer-support"
 TOOLSET = "support-agent"
 TOOLS_YAML = Path(__file__).resolve().parent.parent / "mcp_toolbox" / "tools.yaml"
 
-# SPEC §2a, LLM-1: claude-sonnet-5-5, USD per 1M tokens (input, output).
-PRICE_PER_M = {AGENT_MODEL: (2.0, 10.0)}
+# SPEC §2a, USD per 1M tokens (input, output): LLM-1 agent, LLM-2 Judge (LLM-3 Guardrail, stage 7).
+JUDGE_MODEL = "claude-haiku-5-5"
+PRICE_PER_M = {AGENT_MODEL: (2.0, 10.0), JUDGE_MODEL: (0.10, 0.50)}
+
+# What the customer sees when a guard blocks (contract §2.3). Says what the desk CAN do.
+BLOCK_REPLY = "I can't help with that request. I can help with orders, deliveries, returns and your account."
 
 # Hosts where plain HTTP never leaves the machine or Fly's private network. toolbox-core warns
 # about sending the login token over HTTP; the warning is silenced only for these.
@@ -138,39 +146,76 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
         return event
 
     yield emit(Trace(turn_id=turn_id, trace_id=trace_id, url=url))
-
-    # (stage 6) sanitize, judge · (stage 7) guardrail · (stage 8) recall go here.
-
-    yield emit(Stage(key="agent", label="Support agent"))
-    agent = _AgentRun(ts)
+    agent = _AgentRun(ts)  # holds the turn's tokens and cost, even when the agent never runs
     terminal: Final | Error | None = None  # None until decided below
-    cap: str | None = None
-    try:
-        async with asyncio.timeout(MAX_WALL_S):
-            async for event in agent.events(message):
-                yield emit(event)
-        cap = ts.controls.cap
-    except TimeoutError:
-        cap = "wall"  # the hard timer: one model or tool call hung past the turn's limit
-    except Exception as exc:  # fail loud: never a made-up answer (product rule, N-4)
-        terminal = Error(step="agent", error=f"{type(exc).__name__}: {exc}"[:300])
 
-    # Contract rule 3: a call cut off by the timer still gets its (failed) result.
-    for result in agent.cut_off_results():
-        yield emit(result)
+    # --- sanitize (in-process, no model) ------------------------------------------------
+    yield emit(Stage(key="sanitize", label="Sanitizer"))
+    began = time.monotonic()
+    with tracer().start_as_current_span("security.sanitize") as span:
+        checked = sanitize(message)
+        _guard_span(span, "pass" if checked.ok else "block", checked.detail)
+    yield emit(Step(key="sanitize", status="passed" if checked.ok else "blocked", detail=checked.detail,
+                    ms=_ms(began), span="security.sanitize", kind="Python fn"))
+    if not checked.ok:
+        terminal = _blocked("sanitize", agent, started)
+
+    # --- judge (A2A service) ------------------------------------------------------------
+    if terminal is None:
+        yield emit(Stage(key="judge", label="A2A Security Judge"))
+        judged: JudgeResult | None = None
+        with tracer().start_as_current_span("security.a2a_judge") as span:
+            try:
+                judged = await ask_judge(message, turn_id)  # traceparent: the Judge joins this trace
+            except JudgeError as exc:
+                span.set_status(Status(StatusCode.ERROR, str(exc)))
+                terminal = Error(step="judge", error=str(exc))
+            else:
+                v = judged.verdict
+                agent.add_cost(JUDGE_MODEL, judged.tokens_in, judged.tokens_out)
+                _guard_span(span, v.verdict, v.reason, category=v.category,
+                            decided_by=judged.decided_by, attempts=judged.attempts)
+        if judged is not None:  # on an error the stage stays open (contract §2.4)
+            v = judged.verdict
+            detail = f"allow: {v.reason}" if v.verdict == "allow" else f"block ({v.category}): {v.reason}"
+            if judged.attempts > 1:
+                detail += f" (after {judged.attempts - 1} retry)"
+            yield emit(Step(key="judge", status="passed" if v.verdict == "allow" else "blocked",
+                            detail=detail, ms=judged.ms, span="security.a2a_judge", kind="A2A"))
+            if v.verdict == "block":
+                terminal = _blocked("judge", agent, started)
+
+    # (stage 7) guardrail · (stage 8) recall go here.
 
     if terminal is None:
-        if ts.controls.violation:
-            # Second ownership control fired: the row was never passed on (D-27).
-            terminal = Error(step="agent", error=f"result check failed: {ts.controls.violation}")
-        else:
-            yield emit(Step(key="agent", status="passed", detail=agent.detail(cap), ms=_ms(started),
-                            span="agent_run [support_agent]", kind="in-process"))
-            # (stage 8) mask, save go here; final.response becomes the masked reply.
-            try:
-                terminal = agent.final(cap, _ms(started))
-            except PipelineError as exc:
-                terminal = Error(step="agent", error=str(exc))
+        yield emit(Stage(key="agent", label="Support agent"))
+        cap: str | None = None
+        try:
+            async with asyncio.timeout(MAX_WALL_S):
+                async for event in agent.events(message):
+                    yield emit(event)
+            cap = ts.controls.cap
+        except TimeoutError:
+            cap = "wall"  # the hard timer: one model or tool call hung past the turn's limit
+        except Exception as exc:  # fail loud: never a made-up answer (product rule, N-4)
+            terminal = Error(step="agent", error=f"{type(exc).__name__}: {exc}"[:300])
+
+        # Contract rule 3: a call cut off by the timer still gets its (failed) result.
+        for result in agent.cut_off_results():
+            yield emit(result)
+
+        if terminal is None:
+            if ts.controls.violation:
+                # Second ownership control fired: the row was never passed on (D-27).
+                terminal = Error(step="agent", error=f"result check failed: {ts.controls.violation}")
+            else:
+                yield emit(Step(key="agent", status="passed", detail=agent.detail(cap), ms=_ms(started),
+                                span="agent_run [support_agent]", kind="in-process"))
+                # (stage 8) mask, save go here; final.response becomes the masked reply.
+                try:
+                    terminal = agent.final(cap, _ms(started))
+                except PipelineError as exc:
+                    terminal = Error(step="agent", error=str(exc))
 
     # P-5: the record is written before the last event leaves.
     try:
@@ -192,6 +237,11 @@ class _AgentRun:
         self.results: list[ToolResult] = []
         self._next_id = 1
         self._open: dict[str, tuple[int, str, float]] = {}  # ADK call id → (our id, name, start)
+        self.guard_cost = 0.0  # Judge (and later Guardrail) model calls; part of cost_usd
+
+    def add_cost(self, model: str, tokens_in: int, tokens_out: int) -> None:
+        price_in, price_out = PRICE_PER_M[model]
+        self.guard_cost += (tokens_in * price_in + tokens_out * price_out) / 1_000_000
 
     async def events(self, message: str) -> AsyncIterator[Event]:
         ts = self.ts
@@ -256,10 +306,24 @@ class _AgentRun:
 
     def cost(self) -> float:
         price_in, price_out = PRICE_PER_M[AGENT_MODEL]
-        return round((self.tokens_in * price_in + self.tokens_out * price_out) / 1_000_000, 6)
+        agent = (self.tokens_in * price_in + self.tokens_out * price_out) / 1_000_000
+        return round(agent + self.guard_cost, 6)
 
 
 # --- helpers ---------------------------------------------------------------------------------
+
+
+def _blocked(step: str, agent: _AgentRun, started: float) -> Final:
+    """P-3: a block ends the turn here. tokens = the support agent's (0); cost includes guards."""
+    return Final(blocked=True, blocked_at=step, response=BLOCK_REPLY, terminated="blocked",
+                 wall_clock_ms=_ms(started), tokens=Tokens(in_=0, out=0), cost_usd=agent.cost())
+
+
+def _guard_span(span: Any, decision: str, detail: str, **extra: Any) -> None:
+    """Guard spans: kind GUARDRAIL in Phoenix, the decision, and why (never the message itself)."""
+    span.set_attributes({"openinference.span.kind": "GUARDRAIL", "guard.decision": decision,
+                         "guard.detail": detail,
+                         **{f"guard.{k}": v for k, v in extra.items() if v is not None}})
 
 
 def _ms(start: float, end: float | None = None) -> int:

@@ -51,6 +51,8 @@ class JudgeResult:
     decided_by: str  # "pattern" | "model" (from the reply's metadata; "unknown" if absent)
     attempts: int
     ms: int  # total, including a retry
+    tokens_in: int = 0  # the Judge model's usage, from the reply's metadata (0 on a pattern block)
+    tokens_out: int = 0
 
 
 _client: httpx.AsyncClient | None = None
@@ -76,8 +78,10 @@ async def ask_judge(text: str, turn_id: str, client: httpx.AsyncClient | None = 
     last = "no attempt made"
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            verdict, decided_by = await _attempt(client, url, body, rpc_id)
-            return JudgeResult(verdict, decided_by, attempt, round((time.monotonic() - began) * 1000))
+            verdict, meta = await _attempt(client, url, body, rpc_id)
+            return JudgeResult(verdict, str(meta.get("decided_by", "unknown")), attempt,
+                               round((time.monotonic() - began) * 1000),
+                               _int(meta.get("tokens_in")), _int(meta.get("tokens_out")))
         except _Retryable as exc:
             last = str(exc)
             if attempt < ATTEMPTS:
@@ -85,7 +89,7 @@ async def ask_judge(text: str, turn_id: str, client: httpx.AsyncClient | None = 
     raise JudgeError(f"Security Judge unavailable after {ATTEMPTS} attempts: {last}")
 
 
-async def _attempt(client: httpx.AsyncClient, url: str, body: dict, rpc_id: str) -> tuple[JudgeVerdict, str]:
+async def _attempt(client: httpx.AsyncClient, url: str, body: dict, rpc_id: str) -> tuple[JudgeVerdict, dict]:
     headers: dict[str, str] = {}
     propagate.inject(headers)  # traceparent
     try:
@@ -112,5 +116,9 @@ async def _attempt(client: httpx.AsyncClient, url: str, body: dict, rpc_id: str)
         verdict = JudgeVerdict.model_validate(data)
     except (ValueError, ValidationError):
         raise JudgeError("Security Judge verdict could not be read") from None
-    metadata = getattr(reply.result, "metadata", None) or {}
-    return verdict, str(metadata.get("decided_by", "unknown"))
+    metadata = getattr(reply.result, "metadata", None)
+    return verdict, metadata if isinstance(metadata, dict) else {}
+
+
+def _int(value: object) -> int:
+    return value if isinstance(value, int) and value >= 0 else 0

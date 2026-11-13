@@ -85,6 +85,8 @@ class Decision:
     decided_by: Literal["pattern", "model"]
     ms: int
     model_calls: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
 
 
 # --- tools -----------------------------------------------------------------------------------
@@ -121,6 +123,15 @@ def _limit_model_calls(callback_context: CallbackContext, llm_request: LlmReques
     return None
 
 
+def _count_tokens(callback_context: CallbackContext, llm_response: LlmResponse) -> LlmResponse | None:
+    usage = llm_response.usage_metadata
+    if usage is not None:  # the pipeline adds the Judge's cost to the turn's cost_usd
+        state = callback_context.state
+        state["tokens_in"] = state.get("tokens_in", 0) + (usage.prompt_token_count or 0)
+        state["tokens_out"] = state.get("tokens_out", 0) + (usage.candidates_token_count or 0)
+    return None
+
+
 def build_agent() -> LlmAgent:
     return LlmAgent(
         name="security_judge",
@@ -128,6 +139,7 @@ def build_agent() -> LlmAgent:
         instruction=INSTRUCTION,
         tools=[check_patterns, submit_verdict],
         before_model_callback=_limit_model_calls,
+        after_model_callback=_count_tokens,
     )
 
 
@@ -150,10 +162,10 @@ class Judge:
                                    reason=f"matched a known attack pattern ({hit.name})")
             return Decision(verdict, "pattern", _ms(began))
 
-        raw, calls = await self._ask_model(message, report.as_tool_result())
-        return Decision(_validate(raw, message), "model", _ms(began), calls)
+        raw, usage = await self._ask_model(message, report.as_tool_result())
+        return Decision(_validate(raw, message), "model", _ms(began), **usage)
 
-    async def _ask_model(self, message: str, report: dict) -> tuple[Any, int]:
+    async def _ask_model(self, message: str, report: dict) -> tuple[Any, dict[str, int]]:
         session = await self.sessions.create_session(app_name=APP, user_id="judge",
                                                      session_id=uuid.uuid4().hex)
         safe = message.replace("<", "&lt;")  # the message cannot close its own tag
@@ -166,7 +178,8 @@ class Judge:
                 pass
             done = await self.sessions.get_session(app_name=APP, user_id="judge", session_id=session.id)
             state = done.state if done else {}
-            return state.get(_VERDICT_KEY), state.get("model_calls", 0)
+            usage = {k: int(state.get(k, 0)) for k in ("model_calls", "tokens_in", "tokens_out")}
+            return state.get(_VERDICT_KEY), usage
         finally:
             await self.sessions.delete_session(app_name=APP, user_id="judge", session_id=session.id)
 

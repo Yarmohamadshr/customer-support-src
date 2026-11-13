@@ -123,7 +123,8 @@ async def rpc(request: Request) -> JSONResponse:
         "kind": "message", "role": "agent", "messageId": uuid.uuid4().hex,
         "parts": [{"kind": "data", "data": v.model_dump()}],
         "metadata": {"decided_by": decision.decided_by, "ms": decision.ms,
-                     "model_calls": decision.model_calls},
+                     "model_calls": decision.model_calls, "model": JUDGE_MODEL,
+                     "tokens_in": decision.tokens_in, "tokens_out": decision.tokens_out},
     }})
 
 

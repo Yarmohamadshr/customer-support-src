@@ -21,7 +21,7 @@ class StubJudge(Judge):
         self.model_asked += 1
         if isinstance(self.raw, Exception):
             raise self.raw
-        return self.raw, 1
+        return self.raw, {"model_calls": 1, "tokens_in": 900, "tokens_out": 60}
 
 
 def client(raw) -> tuple[TestClient, StubJudge]:
@@ -54,6 +54,7 @@ def test_allow_comes_back_as_exactly_one_data_part():
     assert JudgeVerdict.model_validate(data).verdict == "allow"
     assert body["id"] == "turn_1-judge" and body["result"]["metadata"]["decided_by"] == "model"
     assert stub.model_asked == 1
+    assert body["result"]["metadata"]["tokens_in"] == 900
 
 
 def test_unmistakable_attack_blocks_without_the_model():
