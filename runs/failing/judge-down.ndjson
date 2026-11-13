@@ -1,0 +1,5 @@
+{"type":"trace","turn_id":"turn_6fa1bf3ec16aeb10","trace_id":"946d0c73a990a07dd5b95c3f97d85b40","url":"https://app.phoenix.arize.com/s/yarmohamadishr/projects/UHJvamVjdDo0/traces/946d0c73a990a07dd5b95c3f97d85b40"}
+{"type":"stage","key":"sanitize","label":"Sanitizer"}
+{"type":"step","key":"sanitize","status":"passed","detail":"length 23, no patterns","ms":0,"span":"security.sanitize","kind":"Python fn"}
+{"type":"stage","key":"judge","label":"A2A Security Judge"}
+{"type":"error","step":"judge","status":502,"error":"Security Judge unavailable after 2 attempts: cannot connect (ConnectError)","terminated":"error"}
