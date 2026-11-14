@@ -11,12 +11,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from contract.a2a import GuardrailDecision, JudgeVerdict
+from contract.a2a import GuardrailDecision, JudgeVerdict, MaskChanges, MaskResult
 from guards.guardrail import GuardrailError, GuardrailResult
 from contract.events import Error, Final, Stage, Step
 from contract.order import check_order
 from guards.judge_client import JudgeError, JudgeResult
+from guards.masker_client import MaskerError, MaskOutcome
+from support.pii import mask
 from support import pipeline
+
+
+OWN = "alice.jones@example.com"
 
 
 @pytest.fixture
@@ -32,7 +37,7 @@ def turn(monkeypatch):
 
     async def fake_agent_events(self, message):
         state["agent_ran"] = True
-        self.reply = "Order 3 has shipped."
+        self.reply = state["reply"]
         return
         yield  # an async generator that yields nothing
 
@@ -40,8 +45,23 @@ def turn(monkeypatch):
     monkeypatch.setattr(pipeline, "_write_turn_log", fake_log)
     monkeypatch.setattr(pipeline._AgentRun, "events", fake_agent_events)
 
-    def run(message, judge, guardrail=None):
+    def run(message, judge, guardrail=None, masker=None, reply="Order 3 has shipped."):
         guardrail = guardrail or topic("safe")
+        state["reply"] = reply
+        state["mask_calls"] = []
+
+        async def fake_masker(text, keep_email, turn_id):
+            state["mask_calls"].append((text, keep_email))
+            if isinstance(masker, Exception):
+                raise masker
+            if masker is not None:
+                return masker
+            masked, counts = mask(text, keep_email=keep_email)
+            changes = MaskChanges(email=counts.get("EMAIL", 0), phone=counts.get("PHONE", 0),
+                                  card=counts.get("CARD", 0))
+            return MaskOutcome(MaskResult(masked_text=masked, changes=changes), 1, 4)
+
+        monkeypatch.setattr(pipeline, "ask_masker", fake_masker)
 
         async def fake_guardrail(text):
             state["guardrail_calls"] += 1
@@ -58,13 +78,15 @@ def turn(monkeypatch):
             return judge
 
         monkeypatch.setattr(pipeline, "ask_judge", fake_judge)
-        ts = SimpleNamespace(user_id="1", session_id="s", controls=SimpleNamespace(cap=None, violation=None))
+        ts = SimpleNamespace(user_id="1", session_id="s", customer=SimpleNamespace(email=OWN),
+                             controls=SimpleNamespace(cap=None, violation=None))
 
         async def collect():
             return [e async for e in pipeline.run_turn(ts, message)]
 
         events = asyncio.run(collect())
         run.guardrail_calls = state["guardrail_calls"]
+        run.mask_calls = state["mask_calls"]
         return events, state["judge_calls"], state["logged"], state["agent_ran"]
 
     return run
@@ -158,3 +180,42 @@ def test_guardrail_error_ends_the_turn_naming_it(turn):
     assert check_order(events) == []
     assert not agent_ran and isinstance(events[-1], Error) and events[-1].step == "guardrail"
     assert isinstance(events[-2], Stage) and events[-2].key == "guardrail"
+
+
+# --- mask (stage 8): the reply goes out masked, or not at all --------------------------------
+
+def test_reply_is_masked_and_the_step_says_what(turn):
+    reply = f"Your email {OWN} is on file. Bob is bob.smith@techmail.com, 555-0100."
+    events, *_ = turn("Where is order 3?", verdict("allow"), reply=reply)
+    assert check_order(events) == []
+    step = next(e for e in events if isinstance(e, Step) and e.key == "mask")
+    assert step.detail == "masked 1 email address, 1 phone number" and step.kind == "A2A"
+    assert step.span == "security.a2a_mask"
+    final = events[-1]
+    assert final.response == f"Your email {OWN} is on file. Bob is [EMAIL], [PHONE]."
+    assert turn.mask_calls == [(reply, OWN)]
+
+
+def test_nothing_to_mask(turn):
+    events, *_ = turn("Where is order 3?", verdict("allow"))
+    step = next(e for e in events if isinstance(e, Step) and e.key == "mask")
+    assert step.detail == "nothing to mask"
+    assert events[-1].response == "Order 3 has shipped."
+
+
+def test_masker_down_is_an_error_and_the_reply_is_never_sent(turn):   # EVALS D03
+    secret = "Bob is bob.smith@techmail.com"
+    down = MaskerError("Data Masker unavailable after 2 attempts: cannot connect (ConnectError)")
+    events, _, logged, agent_ran = turn("Where is order 3?", verdict("allow"), masker=down, reply=secret)
+    assert check_order(events) == []
+    assert agent_ran
+    assert isinstance(events[-1], Error) and events[-1].step == "mask"
+    assert isinstance(events[-2], Stage) and events[-2].key == "mask"   # stage left open
+    assert not any(isinstance(e, Final) for e in events)
+    assert "bob.smith" not in str([e.model_dump() for e in events])
+    assert logged is events[-1]
+
+
+def test_blocked_turns_never_call_the_masker(turn):
+    turn("'; DROP TABLE users; --", verdict("allow"))
+    assert turn.mask_calls == []

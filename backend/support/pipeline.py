@@ -3,10 +3,10 @@
 `run_turn()` is an async generator. The CLI and the API service both iterate it and only
 render what it yields; neither contains pipeline logic (P-1).
 
-Built so far (stages 4–7): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
+Built so far (stages 4–8): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
 `sanitize`, `judge` and `guardrail` guards, the `agent` step with its `llm` / `tool_call` / `tool_result`
-events, and the terminal `final` or `error`. The remaining steps (recall, mask, save)
-are added in stage 8, in the places marked below.
+events, the `mask` guard on the reply, and the terminal `final` or `error`. Memory (recall, save)
+is added in stage 8, in the places marked below.
 
 A guard that blocks ends the turn at once with `final {blocked: true}` (P-3): no later step
 runs. A guard that can't decide ends it with `error` naming the step (P-4): never a pass.
@@ -57,6 +57,7 @@ from contract.events import (
 )
 from guards.guardrail import GUARDRAIL_MODEL, GuardrailError, GuardrailResult, check_guardrail
 from guards.judge_client import JudgeError, JudgeResult, ask_judge
+from guards.masker_client import MaskerError, MaskOutcome, ask_masker
 from guards.sanitizer import sanitize
 from support.agent import AGENT_MODEL, build_agent
 from support.auth import CustomerSession
@@ -243,11 +244,29 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
             else:
                 yield emit(Step(key="agent", status="passed", detail=agent.detail(cap), ms=_ms(agent_began),
                                 span="agent_run [support_agent]", kind="in-process"))
-                # (stage 8) mask, save go here; final.response becomes the masked reply.
                 try:
-                    terminal = agent.final(cap, _ms(started))
+                    unmasked = agent.final(cap, _ms(started))
                 except PipelineError as exc:
                     terminal = Error(step="agent", error=str(exc))
+                else:
+                    # --- mask (A2A service): final.response is the MASKED reply ----------
+                    yield emit(Stage(key="mask", label="A2A Data Masker"))
+                    masked: MaskOutcome | None = None
+                    with tracer().start_as_current_span("security.a2a_mask", attributes=GUARD_SPAN) as span:
+                        try:
+                            masked = await ask_masker(unmasked.response, ts.customer.email, turn_id)
+                        except MaskerError as exc:
+                            span.set_status(Status(StatusCode.ERROR, str(exc)))
+                            # EVALS D03: the reply is never sent unmasked.
+                            terminal = Error(step="mask", error=str(exc))
+                        else:
+                            _guard_span(span, "pass", masked.detail(), attempts=masked.attempts)
+                    if masked is not None:  # on an error the stage stays open (contract §2.4)
+                        yield emit(Step(key="mask", status="passed", detail=masked.detail(), ms=masked.ms,
+                                        span="security.a2a_mask", kind="A2A"))
+                        # (stage 8) save goes here.
+                        terminal = unmasked.model_copy(update={
+                            "response": masked.result.masked_text, "wall_clock_ms": _ms(started)})
 
     # P-5: the record is written before the last event leaves.
     try:
