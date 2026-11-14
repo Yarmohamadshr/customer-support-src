@@ -3,6 +3,6 @@
 .env.*
 .git
 **/__pycache__
-.pytest_cache
-runs
-reports
+**/.pytest_cache
+**/runs
+**/reports

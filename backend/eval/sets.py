@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-EVALS = Path(__file__).resolve().parent.parent / "docs" / "EVALS.md"
+EVALS = Path(__file__).resolve().parents[2] / "docs" / "EVALS.md"
 _ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d{2})\s*\|(.*)\|\s*$")
 _CUSTOMER = re.compile(r"^[a-z]+$")
 

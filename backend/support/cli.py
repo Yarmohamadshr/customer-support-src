@@ -3,8 +3,9 @@
 Contains no pipeline logic (P-1): it only draws what `support.pipeline.run_turn` yields.
 In a later stage it becomes a thin client of `POST /api/chat` (C-0); the rendering stays.
 
+    cd backend
     ./run.sh toolbox                                              # one terminal
-    set -a; . ./.env; set +a                                      # another
+    set -a; . ../.env; set +a                                     # another
     PYTHONPATH=. python -m support.cli                            # chat
     PYTHONPATH=. python -m support.cli --user alice.jones@example.com
     echo "What is the status of order 3?" | \\

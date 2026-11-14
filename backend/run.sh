@@ -2,10 +2,10 @@
 # One entry point for operating the system (SPEC RUN-1, RUN-2).
 # Usage: ./run.sh <command>
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")"   # backend/
 
-# Local development reads .env; on Fly the same names come from secrets.
-if [[ -f .env ]]; then set -a; . ./.env; set +a; fi
+# Local development reads the repository's .env (one level up); on Fly the same names come from secrets.
+if [[ -f ../.env ]]; then set -a; . ../.env; set +a; fi
 
 PSQL="${PSQL:-psql}"
 if ! command -v "$PSQL" >/dev/null && [[ -x /opt/homebrew/opt/libpq/bin/psql ]]; then
