@@ -19,7 +19,8 @@ backend/            Python services (run every command from here)
   db/               seed data and database roles
   eval/             test sets and measurement tools
   tests/            pytest suite
-  run.sh            one entry point: reset · toolbox · judge
+  masker/           Data Masker A2A service (:10003)
+  run.sh            one entry point: reset · toolbox · judge · masker
 frontend/           web frontend (Vercel)
 deploy/             Dockerfiles and Fly configuration (build context = repository root)
 docs/               PRD, SPEC, API contract, user stories, decisions, EVALS

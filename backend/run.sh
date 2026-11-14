@@ -55,12 +55,20 @@ judge() {
   PYTHONPATH=. exec "$py" -m judge.server
 }
 
+masker() {
+  # Port 10003 (SPEC K-1). Code only: needs no API key (Phoenix settings are optional).
+  local py="${PYTHON:-/opt/miniconda3/envs/customer-support/bin/python}"
+  echo "Data Masker (A2A) on http://${MASKER_HOST:-127.0.0.1}:${MASKER_PORT:-10003} (Ctrl-C to stop)"
+  PYTHONPATH=. exec "$py" -m masker.server
+}
+
 case "${1:-}" in
   reset) reset ;;
   toolbox) toolbox ;;
   judge) judge ;;
+  masker) masker ;;
   deploy|status|stop|destroy|eval|cli)
     echo "./run.sh $1: not built yet (see docs/SPEC.md RUN-1, RUN-2)" >&2; exit 1 ;;
   *)
-    echo "usage: ./run.sh reset | toolbox | judge | deploy | status | stop | destroy | eval | cli" >&2; exit 2 ;;
+    echo "usage: ./run.sh reset | toolbox | judge | masker | deploy | status | stop | destroy | eval | cli" >&2; exit 2 ;;
 esac
