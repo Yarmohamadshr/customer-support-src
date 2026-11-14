@@ -70,4 +70,9 @@ def check_order(events: Sequence[Event]) -> list[str]:
     if ended_badly and any(isinstance(e, (Stage, Step)) and e.key == "save" for e in events):
         problems.append("rule 6: save appeared on a blocked or error turn")
 
+    # Rule 7: only `save` may fail without ending the turn (D-28); it is then never followed by error.
+    for e in events:
+        if isinstance(e, Step) and e.status == "failed" and e.key != "save":
+            problems.append(f"rule 7: step {e.key} has status failed (only save may)")
+
     return problems

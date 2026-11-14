@@ -33,7 +33,10 @@ reset() {
             || (select count(*) from actions_log) || ' actions, '
             || (select count(*) from auth.users where raw_app_meta_data ->> 'seed' = 'true')
             || ' login accounts'"
-  echo "memory: not cleared yet (Mem0 clearing is built in Stage 8)"
+  need MEM0_API_KEY
+  local py="${PYTHON:-/opt/miniconda3/envs/customer-support/bin/python}"
+  "$PSQL" "$DATABASE_URL" -X -q -At -c "select email from users order by id" \
+    | PYTHONPATH=. "$py" -m support.memory
 }
 
 TOOLBOX_VERSION=1.15.0

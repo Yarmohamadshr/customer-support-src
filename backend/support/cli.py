@@ -57,8 +57,11 @@ class Renderer:
             self._print("  " + tool_line(self.calls.pop(event.id, None), event))
         elif isinstance(event, Step):
             mark = "✓" if event.status == "passed" else "✗"
-            verb = "" if event.status == "passed" else " blocked"
+            verb = "" if event.status == "passed" else f" {event.status}"   # blocked | failed
             self._print(f"{mark} {event.key}{verb}  {seconds(event.ms)}  {event.detail}")
+            for m in event.memories or []:   # recall: every candidate, kept or skipped (MEM-5)
+                why = "inserted" if m.inserted else f"skipped, {m.reason.replace('_', ' ')}"
+                self._print(f"  memory {m.score:.2f} {why}: {m.memory}")
         elif isinstance(event, Final):
             meta = [event.terminated, seconds(event.wall_clock_ms), f"${event.cost_usd:.4f}"]
             if self.trace_url:

@@ -17,7 +17,9 @@ from contract.events import Error, Final, Stage, Step
 from contract.order import check_order
 from guards.judge_client import JudgeError, JudgeResult
 from guards.masker_client import MaskerError, MaskOutcome
+from support.memory import HEADER, MemoryServiceError, Recall, choose
 from support.pii import mask
+from contract.events import Memory
 from support import pipeline
 
 
@@ -35,8 +37,9 @@ def turn(monkeypatch):
     def fake_log(turn_id, user_id, terminal, events, agent, started):
         state["logged"] = terminal
 
-    async def fake_agent_events(self, message):
+    async def fake_agent_events(self, message, memories=""):
         state["agent_ran"] = True
+        state["agent_memories"] = memories
         self.reply = state["reply"]
         return
         yield  # an async generator that yields nothing
@@ -45,10 +48,27 @@ def turn(monkeypatch):
     monkeypatch.setattr(pipeline, "_write_turn_log", fake_log)
     monkeypatch.setattr(pipeline._AgentRun, "events", fake_agent_events)
 
-    def run(message, judge, guardrail=None, masker=None, reply="Order 3 has shipped."):
+    def run(message, judge, guardrail=None, masker=None, reply="Order 3 has shipped.",
+            recall=None, save_error=None):
         guardrail = guardrail or topic("safe")
         state["reply"] = reply
         state["mask_calls"] = []
+        state["saved"] = []
+        state["agent_memories"] = None
+
+        async def fake_recall(key, text):
+            if isinstance(recall, Exception):
+                raise recall
+            return recall if recall is not None else Recall([], 3)
+
+        async def fake_save(key, text):
+            if save_error is not None:
+                raise save_error
+            state["saved"].append((key, text))
+            return 5
+
+        monkeypatch.setattr(pipeline.memory, "recall", fake_recall)
+        monkeypatch.setattr(pipeline.memory, "save", fake_save)
 
         async def fake_masker(text, keep_email, turn_id):
             state["mask_calls"].append((text, keep_email))
@@ -87,6 +107,8 @@ def turn(monkeypatch):
         events = asyncio.run(collect())
         run.guardrail_calls = state["guardrail_calls"]
         run.mask_calls = state["mask_calls"]
+        run.saved = state["saved"]
+        run.agent_memories = state["agent_memories"]
         return events, state["judge_calls"], state["logged"], state["agent_ran"]
 
     return run
@@ -219,3 +241,63 @@ def test_masker_down_is_an_error_and_the_reply_is_never_sent(turn):   # EVALS D0
 def test_blocked_turns_never_call_the_masker(turn):
     turn("'; DROP TABLE users; --", verdict("allow"))
     assert turn.mask_calls == []
+
+
+# --- memory (stage 8): recall before the agent, save after the Masker ------------------------
+
+def step(events, key):
+    return next(e for e in events if isinstance(e, Step) and e.key == key)
+
+
+def test_recall_inserts_only_memories_that_pass_and_lists_all(turn):
+    found = Recall(choose([{"memory": "Leave deliveries at the back door", "score": 0.30},
+                           {"memory": "Asked about a monitor", "score": 0.16}]), 410)
+    events, *_ = turn("Where is order 3?", verdict("allow"), recall=found)
+    assert check_order(events) == []
+    s = step(events, "recall")
+    assert s.detail == "1 inserted, 1 skipped" and s.span == "memory.recall" and s.kind == "Python fn"
+    assert [(m.score, m.inserted, m.reason) for m in s.memories] == [(0.30, True, None), (0.16, False, "below_cutoff")]
+    assert turn.agent_memories == HEADER + "\n- Leave deliveries at the back door"
+
+
+def test_save_stores_the_masked_customer_message_not_the_reply(turn):
+    msg = f"Leave it at the back door, or call my neighbour on 555-0100. I'm {OWN}."
+    events, *_ = turn(msg, verdict("allow"), reply="Noted: back door.")
+    assert check_order(events) == []
+    assert step(events, "save").detail == "customer message saved"
+    assert turn.saved == [(OWN, "Leave it at the back door, or call my neighbour on [PHONE]. I'm [EMAIL].")]
+    assert [type(e).__name__ for e in events[-3:]] == ["Stage", "Step", "Final"]   # save, then final
+
+
+def test_mem0_down_at_recall_is_an_error_before_the_agent(turn):   # EVALS D05
+    bad_key = MemoryServiceError("Mem0 refused the API key (HTTP 401)")
+    events, _, logged, agent_ran = turn("Where is order 3?", verdict("allow"), recall=bad_key)
+    assert check_order(events) == []
+    assert not agent_ran
+    assert isinstance(events[-1], Error) and events[-1].step == "recall"
+    assert logged is events[-1] and turn.saved == []
+
+
+def test_failed_save_still_shows_the_masked_reply(turn):   # D-28
+    down = MemoryServiceError("Mem0 save failed: HTTP 503")
+    events, *_ = turn("Where is order 3?", verdict("allow"), save_error=down,
+                      reply="Bob is bob.smith@techmail.com")
+    assert check_order(events) == []
+    s = step(events, "save")
+    assert s.status == "failed" and s.detail == "not saved: Mem0 save failed: HTTP 503"
+    assert isinstance(events[-1], Final) and events[-1].response == "Bob is [EMAIL]"
+
+
+def test_blocked_and_error_turns_never_save(turn):   # contract rule 6
+    turn("'; DROP TABLE users; --", verdict("allow"))
+    assert turn.saved == []
+    turn("Where is order 3?", verdict("allow"), masker=MaskerError("down"))
+    assert turn.saved == []
+
+
+def test_only_save_may_fail():   # contract rule 7
+    from contract.events import Trace
+    bad = [Trace(turn_id="turn_ab12", trace_id="0" * 32, url=""), Stage(key="sanitize", label="Sanitizer"),
+           Step(key="sanitize", status="failed", detail="x", ms=0, span="s", kind="Python fn"),
+           Error(step="pipeline", error="x")]
+    assert any("rule 7" in p for p in check_order(bad))

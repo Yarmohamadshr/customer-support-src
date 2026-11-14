@@ -5,8 +5,8 @@ render what it yields; neither contains pipeline logic (P-1).
 
 Built so far (stages 4–8): `trace` (the real OpenTelemetry trace id and its Phoenix link), the
 `sanitize`, `judge` and `guardrail` guards, the `agent` step with its `llm` / `tool_call` / `tool_result`
-events, the `mask` guard on the reply, and the terminal `final` or `error`. Memory (recall, save)
-is added in stage 8, in the places marked below.
+events, Mem0 `recall` before the agent and `save` after the `mask` guard, and the terminal
+`final` or `error`.
 
 A guard that blocks ends the turn at once with `final {blocked: true}` (P-3): no later step
 runs. A guard that can't decide ends it with `error` naming the step (P-4): never a pass.
@@ -58,6 +58,9 @@ from contract.events import (
 from guards.guardrail import GUARDRAIL_MODEL, GuardrailError, GuardrailResult, check_guardrail
 from guards.judge_client import JudgeError, JudgeResult, ask_judge
 from guards.masker_client import MaskerError, MaskOutcome, ask_masker
+from support import memory
+from support.memory import MemoryServiceError, Recall
+from support.pii import mask_text
 from guards.sanitizer import sanitize
 from support.agent import AGENT_MODEL, build_agent
 from support.auth import CustomerSession
@@ -217,7 +220,25 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
             if d.decision == "unsafe":
                 terminal = _blocked("guardrail", agent, started, GUARDRAIL_REPLY)
 
-    # (stage 8) recall goes here.
+    # --- recall (Mem0): this customer's memories, filtered by score and length --------------
+    recalled: Recall | None = None
+    if terminal is None:
+        yield emit(Stage(key="recall", label="Memory recall (Mem0)"))
+        with tracer().start_as_current_span("memory.recall") as span:
+            span.set_attribute("openinference.span.kind", "RETRIEVER")
+            try:
+                recalled = await memory.recall(ts.customer.email, message)
+            except MemoryServiceError as exc:
+                span.set_status(Status(StatusCode.ERROR, str(exc)))
+                terminal = Error(step="recall", error=str(exc))  # EVALS D05: fail closed
+            else:
+                span.set_attributes({"memory.candidates": len(recalled.candidates),
+                                     "memory.inserted": len(recalled.inserted),
+                                     "memory.scores": [c.score for c in recalled.candidates]})
+        if recalled is not None:  # on an error the stage stays open (contract §2.4)
+            yield emit(Step(key="recall", status="passed", detail=recalled.detail(), ms=recalled.ms,
+                            span="memory.recall", kind="Python fn", memories=recalled.candidates))
+
 
     if terminal is None:
         yield emit(Stage(key="agent", label="Support agent"))
@@ -225,7 +246,7 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
         cap: str | None = None
         try:
             async with asyncio.timeout(MAX_WALL_S):
-                async for event in agent.events(message):
+                async for event in agent.events(message, recalled.prompt_block() if recalled else ""):
                     yield emit(event)
             cap = ts.controls.cap
         except TimeoutError:
@@ -264,7 +285,9 @@ async def _turn(ts: TurnSession, message: str, turn_id: str, trace_id: str, url:
                     if masked is not None:  # on an error the stage stays open (contract §2.4)
                         yield emit(Step(key="mask", status="passed", detail=masked.detail(), ms=masked.ms,
                                         span="security.a2a_mask", kind="A2A"))
-                        # (stage 8) save goes here.
+                        # --- save (Mem0): the customer's message, masked; never the reply --------
+                        yield emit(Stage(key="save", label="Memory save (Mem0)"))
+                        yield emit(await _save(ts, message))
                         terminal = unmasked.model_copy(update={
                             "response": masked.result.masked_text, "wall_clock_ms": _ms(started)})
 
@@ -294,11 +317,13 @@ class _AgentRun:
         price_in, price_out = PRICE_PER_M[model]
         self.guard_cost += (tokens_in * price_in + tokens_out * price_out) / 1_000_000
 
-    async def events(self, message: str) -> AsyncIterator[Event]:
+    async def events(self, message: str, memories: str = "") -> AsyncIterator[Event]:
         ts = self.ts
         ts.controls.start_turn()
         mark = time.monotonic()
-        content = types.Content(role="user", parts=[types.Part(text=message)])
+        # MEM-3: inserted memories go at the top of the agent's input, as their own part.
+        parts = ([types.Part(text=memories)] if memories else []) + [types.Part(text=message)]
+        content = types.Content(role="user", parts=parts)
         async for ev in ts.runner.run_async(user_id=ts.user_id, session_id=ts.session_id,
                                             new_message=content):
             now = time.monotonic()
@@ -362,6 +387,23 @@ class _AgentRun:
 
 
 # --- helpers ---------------------------------------------------------------------------------
+
+
+async def _save(ts: TurnSession, message: str) -> Step:
+    """MEM-4: store the customer's message with ALL personal data masked (their own email too:
+    Mem0 is a third party and already knows whose page it is). D-28: a failed save is a
+    `failed` step, not an error; the masked reply is still shown."""
+    began = time.monotonic()
+    with tracer().start_as_current_span("memory.save") as span:
+        span.set_attribute("openinference.span.kind", "CHAIN")
+        try:
+            await memory.save(ts.customer.email, mask_text(message))
+        except MemoryServiceError as exc:
+            span.set_status(Status(StatusCode.ERROR, str(exc)))
+            return Step(key="save", status="failed", detail=f"not saved: {exc}", ms=_ms(began),
+                        span="memory.save", kind="Python fn")
+    return Step(key="save", status="passed", detail="customer message saved", ms=_ms(began),
+                span="memory.save", kind="Python fn")
 
 
 def _blocked(step: str, agent: _AgentRun, started: float, reply: str = BLOCK_REPLY) -> Final:

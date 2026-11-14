@@ -15,7 +15,8 @@ StepKey = Literal["sanitize", "judge", "guardrail", "recall", "agent", "mask", "
 STEP_ORDER: tuple[StepKey, ...] = ("sanitize", "judge", "guardrail", "recall", "agent", "mask", "save")
 GUARD_KEYS: tuple[StepKey, ...] = ("sanitize", "judge", "guardrail", "mask")
 
-StepStatus = Literal["passed", "blocked"]
+# "failed" is allowed only for `save` (D-28): the reply was already masked and is shown.
+StepStatus = Literal["passed", "blocked", "failed"]
 StepKind = Literal["A2A", "in-process", "Python fn"]
 Terminated = Literal["done", "blocked", "cap", "error"]
 

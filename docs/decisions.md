@@ -47,6 +47,7 @@
 | D-25 | 11-04 | Memory holds preferences, not order facts | State | Accepted |
 | D-26 | 11-05 | `/health` is readiness; the platform check is liveness | Operations | Accepted |
 | D-27 | 11-10 | Ownership in SQL with the email from a signed login token, plus a result check | Security | Accepted |
+| D-28 | 11-14 | A failed memory save does not withhold a masked reply | State | Accepted |
 
 ---
 
@@ -270,6 +271,18 @@
 - **Consequences.** + a stale memory can't contradict the database. − none significant; the order
   set checks every answer is tool-backed.
 - **Detail.** DESIGN §4.4 · SPEC MEM-3, MEM-4.
+
+#### D-28 · A failed memory save does not withhold a masked reply · 2026-11-14 · Accepted
+- **Context.** `save` runs after the Masker, when the reply is final and safe to show. Every other
+  step fails closed (D-17), but a lost memory write does not make the reply unsafe or wrong.
+- **Decision.** If Mem0 can't store the customer's message, the `save` step reports
+  `status: "failed"` with the reason, the span is marked as an error, and the turn ends with the
+  normal `final`. `failed` is allowed for `save` only (contract rule 7). Recall still fails
+  closed (`error` at `recall`, EVALS D05).
+- **Consequences.** + the customer gets a correct, masked answer during a Mem0 outage. − the
+  preference in that message is not remembered; the failure is visible in the stream, the run
+  log and the trace, so it can't go unnoticed.
+- **Detail.** contract §2, §3 rule 7 · SPEC MEM-4.
 
 ### Operations
 

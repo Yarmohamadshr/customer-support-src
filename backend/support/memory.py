@@ -179,3 +179,16 @@ async def _call(client: httpx.AsyncClient, method: str, path: str, **kwargs) -> 
     if resp.status_code >= 400:
         raise MemoryServiceError(f"Mem0 rejected the request (HTTP {resp.status_code})")
     return resp
+
+
+if __name__ == "__main__":
+    # `./run.sh reset`: clear the memories of the customers whose emails arrive on stdin.
+    import sys
+
+    async def _clear_all(keys: list[str]) -> None:
+        for key in keys:
+            await clear(key)
+
+    emails = [line.strip() for line in sys.stdin if line.strip()]
+    asyncio.run(_clear_all(emails))
+    print(f"memory: cleared Mem0 for {len(emails)} customers (Mem0 deletes in the background, seconds)")

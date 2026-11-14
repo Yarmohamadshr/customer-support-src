@@ -40,7 +40,7 @@ on `type` (`contract.events.Event`); parse a line with `parse_event`, write one 
 |---|---|---|
 | `trace` | First event of every turn | `turn_id`, `trace_id`, `url` (opens the trace in Phoenix Cloud) |
 | `stage` | A step started | `key`, `label` (display name) |
-| `step` | A step finished | `key`, `status` (`passed`/`blocked`), `detail`, `ms`, `span`, `kind` (`A2A`/`in-process`/`Python fn`), `memories` (recall only) |
+| `step` | A step finished | `key`, `status` (`passed`/`blocked`/`failed`; `failed` only for `save`, D-28), `detail`, `ms`, `span`, `kind` (`A2A`/`in-process`/`Python fn`), `memories` (recall only) |
 | `llm` | One model call **by the support agent** | `model`, `decision` (`call <tool>` or `final answer`), `tokens_in`, `tokens_out`, `ms`, `span` (`call_llm`) |
 | `tool_call` | The agent called a tool | `id` (unique in the turn), `name`, `args`, `info`, `span` (`execute_tool <name>`) |
 | `tool_result` | That call returned | `id` (same as its call), `name`, `ok`, `ms`, `result` or `error` |
@@ -131,6 +131,8 @@ eval runner applies it to every turn, through both front ends, for `T-EVENT-ORDE
    and the same `blocked_at`. `final.blocked`, `final.blocked_at` and `final.terminated` agree.
 5. Exactly one terminal event (`final` or `error`), and it is the last.
 6. `save` never appears on a blocked turn or an error turn.
+7. Only `save` may have `status: "failed"`. The reply was already masked, so the turn still ends
+   with `final`; the failure stays visible in the step's `detail` and its span (D-28).
 
 ## 4. Routes
 
